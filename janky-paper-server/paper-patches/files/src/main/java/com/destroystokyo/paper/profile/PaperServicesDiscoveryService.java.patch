@@ -1,0 +1,11 @@
+--- a/src/main/java/com/destroystokyo/paper/profile/PaperServicesDiscoveryService.java
++++ b/src/main/java/com/destroystokyo/paper/profile/PaperServicesDiscoveryService.java
+@@ -32,7 +_,7 @@
+         final Environment environment,
+         final String clientVersion
+     ) {
+-        LOGGER.info("Environment: {}", environment);
++        LOGGER.debug("Environment: {}", environment); // Janky Paper - console noise
+         return new PaperServicesDiscoveryService(
+             proxy,
+             servicesKeySetEnabled,

@@ -1,0 +1,170 @@
+--- a/paper-server/build.gradle.kts
++++ b/paper-server/build.gradle.kts
+@@ -2,6 +_,7 @@
+ import io.papermc.paperweight.attribute.DevBundleOutput
+ import io.papermc.paperweight.util.*
+ import java.time.Instant
++import java.time.OffsetDateTime // Janky Paper
+ 
+ plugins {
+     `java-library`
+@@ -17,19 +_,36 @@
+ dependencies {
+     mache("io.papermc:mache:26.4+build.1")
+     paperclip("io.papermc:paperclip:3.0.4")
++    checkstyle(project(":janky-paper-checkstyle")) // Paper adds this for every module in its root build
+ }
+ 
+ paperweight {
+     minecraftVersion = providers.gradleProperty("mcVersion")
+     gitFilePatches = false
+ 
++    val fork = forks.register("jankypaper") {
++        serverDirectory = rootDirectory.dir("janky-paper-server")
++        upstream.patchDir("paperServer") {
++            upstreamPath = "paper-server"
++            excludes = setOf("src/minecraft", "patches", "build.gradle.kts")
++            patchesDir = rootDirectory.dir("janky-paper-server/paper-patches")
++            outputDir = rootDirectory.dir("paper-server")
++        }
++    }
++
++    activeFork = fork
++
+     //updatingMinecraft {
+     //    oldPaperCommit = "26e0e6344fe7625e70cdf32b89e7aea11d6fb3b2"
+     //}
+ }
+ 
+ paperCheckstyle {
+-    directoriesToSkipFile = layout.projectDirectory.file(".checkstyle/ignored_directories.txt")
++    directoriesToSkipFile = layout.projectDirectory.file("../paper-server/.checkstyle/ignored_directories.txt")
++}
++
++tasks.named<io.papermc.paperweight.checkstyle.tasks.MergeCheckstyleConfigs>("mergeCheckstyleConfigs") {
++    overrideConfigFile.set(layout.projectDirectory.file("checkstyle.xml"))
+ }
+ 
+ tasks.generateDevelopmentBundle {
+@@ -91,6 +_,23 @@
+     }
+ }
+ 
++sourceSets {
++    main {
++        java { srcDir("../paper-server/src/main/java") }
++        resources { srcDir("../paper-server/src/main/resources") }
++    }
++    test {
++        java { srcDir("../paper-server/src/test/java") }
++        resources { srcDir("../paper-server/src/test/resources") }
++    }
++}
++
++// Janky Paper start - our own Log4j plugins (%jankyPrefix); Paper has none of its own since it moved to pearl
++val log4jPlugins = sourceSets.create("log4jPlugins")
++configurations.named(log4jPlugins.compileClasspathConfigurationName) {
++    extendsFrom(configurations.compileClasspath.get())
++}
++// Janky Paper end - our own Log4j plugins
+ 
+ configurations.consumable("runtimeConfiguration") {
+     attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+@@ -109,7 +_,7 @@
+ }
+ 
+ dependencies {
+-    implementation(project(":paper-api"))
++    implementation(project(":janky-paper-api"))
+     implementation(platform("ca.spottedleaf.leafpile:bom:1.3.3"))
+     implementation("ca.spottedleaf.leafpile:common")
+     implementation("ca.spottedleaf.leafpile:concurrentutil")
+@@ -119,6 +_,8 @@
+     implementation(platform("io.papermc.pearl:pearl-bom:0.0.2"))
+     implementation("io.papermc.pearl:pearl-console-log4j")
+     implementation("net.kyori:adventure-text-serializer-ansi")
++    log4jPlugins.annotationProcessorConfigurationName("org.apache.logging.log4j:log4j-core:2.26.0") // Janky Paper - generates Log4j2Plugins.dat for our Log4j plugins
++    runtimeOnly(log4jPlugins.output) // Janky Paper
+ 
+     implementation("com.velocitypowered:velocity-native:4.3.2-SNAPSHOT") {
+         isTransitive = false
+@@ -156,22 +_,25 @@
+     manifest {
+         val git = Git(rootProject.layout.projectDirectory.path)
+         val mcVersion = rootProject.providers.gradleProperty("mcVersion").get()
+-        val build = System.getenv("BUILD_NUMBER") ?: null
+-        val buildTime = providers.environmentVariable("BUILD_STARTED_AT").map(Instant::parse).orElse(Instant.EPOCH).get()
++        val build = project.extra.properties["jankyBuildNumber"] as String? // Janky Paper - BUILD_NUMBER or the git commit count (settings.gradle.kts)
++        val buildTime = providers.environmentVariable("BUILD_STARTED_AT").map(Instant::parse)
++            .orElse(git.exec(providers, "show", "-s", "--format=%cI", "HEAD").map { OffsetDateTime.parse(it.trim()).toInstant() }) // Janky Paper - commit time instead of 1970-01-01 when BUILD_STARTED_AT is unset
++            .orElse(Instant.EPOCH).get()
+         val gitHash = git.exec(providers, "rev-parse", "--short=7", "HEAD").get().trim()
+         val implementationVersion = "$mcVersion-${build ?: "DEV"}-$gitHash"
+         val date = git.exec(providers, "show", "-s", "--format=%ci", gitHash).get().trim()
+         val gitBranch = git.exec(providers, "rev-parse", "--abbrev-ref", "HEAD").get().trim()
+         attributes(
+             "Main-Class" to "org.bukkit.craftbukkit.Main",
+-            "Implementation-Title" to "Paper",
++            "Implementation-Title" to "Janky Paper",
+             "Implementation-Version" to implementationVersion,
+             "Implementation-Vendor" to date,
+-            "Specification-Title" to "Paper",
++            "Specification-Title" to "Janky Paper",
+             "Specification-Version" to project.version,
+-            "Specification-Vendor" to "Paper Team",
+-            "Brand-Id" to "papermc:paper",
+-            "Brand-Name" to "Paper",
++            "Specification-Vendor" to "Janky Paper Team",
++            "Brand-Id" to "jankypaper:janky-paper",
++            "Brand-Name" to "Janky Paper",
++            "Janky-Build-Id" to (System.getenv("JANKY_BUILD_ID")?.takeIf { it.isNotBlank() } ?: ("local-" + kotlin.random.Random.nextLong().toULong().toString(16).padStart(16, '0').take(12))), // Janky Paper - random id per build: tells two builds of one version apart (update checker; CI sets JANKY_BUILD_ID, local builds are never auto-updated)
+             "Build-Number" to (build ?: ""),
+             "Build-Time" to buildTime.toString(),
+             "Git-Branch" to gitBranch,
+@@ -188,6 +_,20 @@
+     options.compilerArgs.add("-parameters")
+ }
+ 
++// Janky Paper start - our own Log4j plugins
++tasks.named<JavaCompile>(log4jPlugins.compileJavaTaskName) {
++    options.compilerArgs.addAll(
++        listOf(
++            "-Alog4j.graalvm.groupId=${project.group}",
++            "-Alog4j.graalvm.artifactId=${project.name}"
++        )
++    )
++}
++tasks.jar {
++    from(log4jPlugins.output)
++}
++// Janky Paper end - our own Log4j plugins
++
+ // Bump compile tasks to 1GB memory to avoid OOMs
+ tasks.withType<JavaCompile>().configureEach {
+     options.forkOptions.memoryMaximumSize = "1G"
+@@ -217,6 +_,7 @@
+ 
+     // Hides repeated jline/joml warnings due to forking
+     jvmArgs("--enable-native-access=ALL-UNNAMED")
++    jvmArgs("-Xshare:off") // Janky Paper - the mockito agent appends to the boot class path, so CDS only warns ("Sharing is only supported for boot loader classes")
+     systemProperty("joml.nounsafe", true)
+ }
+ 
+@@ -226,7 +_,7 @@
+     )
+ }
+ 
+-val generatedDir: java.nio.file.Path = layout.projectDirectory.dir("src/generated/java").asFile.toPath()
++val generatedDir: java.nio.file.Path = rootProject.layout.projectDirectory.dir("paper-server/src/generated/java").asFile.toPath()
+ idea {
+     module {
+         generatedSourceDirs.add(generatedDir.toFile())
+@@ -309,7 +_,7 @@
+ }
+ 
+ fill {
+-    project("paper")
++    project("janky-paper")
+     versionFamily(paperweight.minecraftVersion.map { it.split(".", "-").takeWhile { part -> part.toIntOrNull() != null }.take(2).joinToString(".") })
+     version(paperweight.minecraftVersion)
+ 
