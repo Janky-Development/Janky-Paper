@@ -21,8 +21,8 @@ Paper's changes are patches on top of it.
 
 | | |
 |---|---|
-| Minecraft | **26.3**, **26.2, 26.1.2, 26.1.1 and 1.21.11** - each a project in `versions/<version>/` on `main` (`mcVersion` in its `gradle.properties`); 26.1 clients join the 26.1.x jars ([Minecraft versions](#minecraft-versions)) |
-| Based on Paper | commit `7e88a0da385c201f00011ce5eef1834d391e4023` (`paperRef`) |
+| Minecraft | **26.4.1**, **26.4, 26.3, 26.2, 26.1.2, 26.1.1 and 1.21.11** - each a project in `versions/<version>/` on `main` (`mcVersion` in its `gradle.properties`); 26.1 clients join the 26.1.x jars ([Minecraft versions](#minecraft-versions)) |
+| Based on Paper | commit `e8db5ee90e6bac7bb7b6fb085763ab37558547d1` (`paperRef`) |
 | Channel | ALPHA |
 | Java | 25 (Gradle auto-provisions a JetBrains JDK 25 for the dev server) |
 | License | [GPL-3.0](LICENSE) with additional terms - you may fork and change it; see [NOTICE.md](NOTICE.md) and [License](#license) |
@@ -78,12 +78,12 @@ Download it from the [GitHub releases](https://github.com/Janky-Development/Jank
 responsible for them (see [License](#license)). Or build it yourself (see [Developing Janky Paper](#developing-janky-paper)):
 
 ```bash
-./gradlew buildJar-26.3        # from the repository root: applies 26.3's patches and builds its jar into dist/
+./gradlew buildJar-26.4.1      # from the repository root: applies 26.4.1's patches and builds its jar into dist/
 ```
 
 The server jar lands in `dist/jankypaper-paperclip-<version>.jar`. It is a Paperclip jar like Paper's: on
 first start it downloads the vanilla server, patches it and caches it under `cache/` and `libraries/`. Swap
-`26.3` for any other version, or run `./gradlew buildAllJars` for all of them (see
+`26.4.1` for any other version, or run `./gradlew buildAllJars` for all of them (see
 [Minecraft versions](#minecraft-versions)).
 
 ### Starting it
@@ -91,13 +91,16 @@ first start it downloads the vanilla server, patches it and caches it under `cac
 Use it exactly like a Paper jar:
 
 ```bash
-java -Xms6G -Xmx6G -jar jankypaper-paperclip-26.3.build.12-alpha.jar --nogui
+java -Xms6G -Xmx6G -jar jankypaper-paperclip-26.4.1.build.17-alpha.jar --nogui
 ```
 
-Accept the EULA in `eula.txt` on first start. All of Paper's, Spigot's and Bukkit's files
-(`config/paper-global.yml`, `config/paper-world-defaults.yml`, `spigot.yml`, `bukkit.yml`,
-`server.properties`) work unchanged. Janky Paper adds **one** file: `config/janky-paper.yml`,
-written with defaults on first start.
+Accept the EULA in `eula.txt` on first start. All of Paper's files (`config/paper-global.yml`,
+`config/paper-world-defaults.yml`, `server.properties`, and up to 26.3 also `spigot.yml` and `bukkit.yml`) work
+unchanged. Janky Paper adds **one** file: `config/janky-paper.yml`, written with defaults on first start.
+
+**From 26.4 on there is no `spigot.yml` or `bukkit.yml`:** Paper merged both into its own files in `config/`. The
+first start on 26.4 or newer imports your old files and keeps copies in `config/legacy-backup/`. Back up the server
+folder first. 26.3 can't open a world that 26.4 has upgraded, and it won't find its old config files either.
 
 ### Switching an existing server to Janky Paper
 
@@ -109,7 +112,7 @@ holds the **old default** to the Janky one and logs each change. Values you chan
 | File | Setting | Paper default | Janky default |
 |---|---|---|---|
 | `server.properties` | `max-players` | `20` | `2000000` |
-| `spigot.yml` | `world-settings.default.max-tnt-per-tick` | `100` | `2147483647` (no cap) |
+| `config/paper-world-defaults.yml` (up to 26.3: `spigot.yml`, `world-settings.default`) | `fixes.max-tnt-per-tick` (up to 26.3: `max-tnt-per-tick`) | `100` | `2147483647` (no cap) |
 | `config/paper-global.yml` | `unsupported-settings.update-equipment-on-player-actions` | `true` | `false` |
 
 It runs once: `config-version` in `config/janky-paper.yml` records which changes this server already got (a
@@ -122,12 +125,12 @@ Once the server is up, and then every 6 hours, Janky Paper checks the
 [GitHub releases](https://github.com/Janky-Development/Janky-Paper/releases) and logs where this jar stands:
 
 ```
-[ᴊᴀɴᴋʏ] You are running the latest Janky Paper release for Minecraft 26.3 (1.0.8)
-[ᴊᴀɴᴋʏ] Janky Paper 1.0.9 is out for Minecraft 26.3 (this server runs 26.3-16-909c7a0)
+[ᴊᴀɴᴋʏ] You are running the latest Janky Paper release for Minecraft 26.4.1 (1.0.8)
+[ᴊᴀɴᴋʏ] Janky Paper 1.0.9 is out for Minecraft 26.4.1 (this server runs 26.4.1-16-909c7a0)
 ```
 
 It compares **code and builds**, not version numbers: a release only counts as an update when it changed this
-Minecraft version's code (a release that only touched 1.21.11 doesn't nag a 26.3 server), even if it reuses a release
+Minecraft version's code (a release that only touched 1.21.11 doesn't nag a 26.4.1 server), even if it reuses a release
 number you already run - a beta 1.2 is still flagged when 1.2 ships with more changes. The periodic checks only log
 when something changed. `/version` shows the same status.
 
@@ -186,6 +189,8 @@ that's a read-only mirror the release workflow writes (see [Releases](#releases)
 
 | Minecraft | Folder on `main` | Mirror branch | Based on Paper | Java |
 |---|---|---|---|---|
+| 26.4.1 | `versions/26.4.1` | `ver/26.4.1` | `e8db5ee9` (26.4.1 build 75) | 25 |
+| 26.4 | `versions/26.4` | `ver/26.4` | `9e5b47f4` (26.4 build 71, its last one) | 25 |
 | 26.3 | `versions/26.3` | `ver/26.3` | `7e88a0da` (26.3 build 237) | 25 |
 | 26.2 | `versions/26.2` | `ver/26.2` | `e4d6dfd1` (26.2 build 135) | 25 |
 | 26.1.2 | `versions/26.1.2` | `ver/26.1.2` | `e4e17fc9` (26.1.2 build 74) | 25 |
@@ -197,6 +202,10 @@ clients join the 26.1.2 (or 26.1.1) jar directly, which is also how Paper handle
 26.1 build: its 26.1 code still had features unapplied (Anti-Xray, per-player mob spawns, hopper
 optimizations, ...), and Mojang's 26.1.1 hotfix changed code that Paper's finished patches depend on. A
 world opened on 26.1.2 is upgraded and can't go back to a 26.1 server.
+
+**Minecraft 26.4 and 26.4.1** need separate jars: 26.4 uses network protocol 778 and 26.4.1 uses 779, so a 26.4
+client can't join a 26.4.1 server or the other way round. Paper stopped updating 26.4 when 26.4.1 came out, so pick
+26.4.1 unless your players are still on 26.4.
 
 ### Building every version
 
@@ -238,6 +247,12 @@ Only the internals that Minecraft or Paper changed between versions:
 * **26.2 and older** don't have the `mob_visibility` item component, so the player grid's equipment
   visibility boost is always 1, which matches vanilla on those versions. Two console-noise tweaks (the FMA CPU-flag
   line and the services `Environment:` line) are absent because those versions never print those lines.
+* **26.3 and older** still have `spigot.yml` and `bukkit.yml`. The no-TNT-cap default is a `SpigotWorldConfig` patch
+  there and a `WorldConfiguration` patch on 26.4 and newer, and bot activation reads its ranges from the matching file.
+  Their console runs on TerminalConsoleAppender; 26.4 replaced it with Paper's pearl library, so `log4j2.xml` differs.
+* On **26.4 and newer**, Minecraft resets an entity's fall distance in the same block walk that `InertBlocks` skips. So
+  ladders, vines and the other `fall_damage_resetting` blocks never count as inert there, and water only does for an
+  entity that was already in it.
 * On **26.1.2 and 26.1.1**, the guard for a dimension folder missing its world-gen-settings file lives in
   `PaperWorldLoader#loadInitialWorld`. Paper only added the per-dimension check in 26.2. Before 26.1 (so on
   1.21.11), every world keeps its world-gen settings in its own `level.dat`, so the guard isn't needed.
@@ -248,7 +263,7 @@ Only the internals that Minecraft or Paper changed between versions:
 
 ### Keeping the versions in sync
 
-Make a change in the newest version (`versions/26.3/`) first. Then make the same change in each older
+Make a change in the newest version (`versions/26.4.1/`) first. Then make the same change in each older
 `versions/<version>/` folder, newest to oldest, in the same commit or later ones: a patch file can usually be copied over as it is, then
 run `./gradlew applyAllPatches` in that folder. If hunks fail, port them in the generated sources, run
 `fixupMinecraftSourcePatches` / `fixupPaperServerFilePatches` and then the matching `rebuild...` task
@@ -284,7 +299,7 @@ What goes into a release:
 * **What counts as a change:** each version's code is fingerprinted (its folder's files, without docs and CI
   files: `*.md`, `LICENSE`, `.github/`, `.editorconfig`, `.gitignore`, `versions.txt`, the build-all scripts).
   A version is built and released only when its fingerprint
-  differs from its last release, so a change to `versions/26.2/` never rebuilds 26.3 or 1.21.11. Unchanged
+  differs from its last release, so a change to `versions/26.2/` never rebuilds 26.4.1 or 1.21.11. Unchanged
   versions reuse their last jar in a full release, renamed to the new number.
 * **CI gates every release:** a version is only released from a jar CI built from exactly its current code,
   and CI only uploads a jar when the build and tests pass and the jar boots: `.github/scripts/smoke_test.sh` starts
@@ -341,7 +356,7 @@ bots:
   simulation-distance: -1    # simulation distance a bot joins with (2-32, -1 = world value)
   vanilla-push: false        # true = restore vanilla bot-on-bot pushing (costs bots x bots per tick)
   affect-mob-spawning: true  # false = no natural mob spawning around bots (crops/random ticks keep running)
-  activation-range-multiplier: 0.5  # entity activation range around bots, as a multiple of spigot.yml's
+  activation-range-multiplier: 0.5  # entity activation range around bots, as a multiple of the world's
   mob-spawn-representative-every: 1000  # above this many bots, only 1 in (online / this) counts for mob caps
   parallel-movement: false   # EXPERIMENTAL: bots' movement physics on worker threads (needs a plugin that uses it, e.g. FPP)
   distant-update-interval: 4 # ticks between movement updates of a bot far from every viewer (2 = vanilla)
@@ -365,7 +380,7 @@ config-version: 1            # written by Janky Paper - which default changes th
 | `focused.*` / `others.*` `view-distance` | 16 / -1 | Per-player view distance (chunks loaded and sent). `-1` keeps the world's value. |
 | `focused.*` / `others.*` `simulation-distance` | 10 / 4 | Per-player simulation (ticking) distance. Can't exceed the view distance. |
 | `focused.*` / `others.*` `chunk-rate-multiplier` | 4.0 / 0.5 | Multiplies Paper's per-player chunk load / generate / send rates and concurrent load / generate limits (`chunk-loading-basic` / `chunk-loading-advanced` in `paper-global.yml`). |
-| `focused.*` / `others.*` `activation-range-multiplier` | 2.0 / 0.5 | Multiplies the entity activation ranges from `spigot.yml` around that player (how far away mobs keep full AI). |
+| `focused.*` / `others.*` `activation-range-multiplier` | 2.0 / 0.5 | Multiplies the entity activation ranges (`entities.activation-range` in `paper-world-defaults.yml`; up to 26.3 in `spigot.yml`) around that player (how far away mobs keep full AI). |
 | `targets.players` | `[]` | Focused player UUIDs (`/focus add`). |
 | `targets.areas` | `[]` | Focus areas (`/focus here`), each `world;chunkX;chunkZ;radius`. |
 
@@ -378,7 +393,7 @@ config-version: 1            # written by Janky Paper - which default changes th
 | `simulation-distance` | `-1` | Simulation distance set on a bot when it joins. `-1` = the world's value, capped by the bot's view distance (so 3 with the default view distance). This is how far around each bot chunks tick and mobs spawn. |
 | `vanilla-push` | `false` | Vanilla makes every player check every nearby entity for pushing each tick - with a crowd of bots that is bots x bots. Off by default; mobs still push bots, and FPP runs its own crowd separation. |
 | `affect-mob-spawning` | `true` | Whether bots make mobs spawn around them like real players. With thousands of bots spread out, natural spawning around all of them is one of the largest remaining costs (~10% of the tick at 10,000 roaming bots). `false` leaves bots out of natural spawning, despawn distance checks and spawners; chunks around bots still tick (crops grow, furnaces run), and real players spawn mobs normally. |
-| `activation-range-multiplier` | `0.5` | Multiplies the `spigot.yml` entity activation ranges around each bot. Mobs that are only near bots - not near any real player - keep full AI within half the usual range and run Spigot's cheap inactive tick beyond it. Real players keep their full ranges, so anything near you behaves normally. `1.0` = treat bots like players. |
+| `activation-range-multiplier` | `0.5` | Multiplies the entity activation ranges around each bot. Mobs that are only near bots - not near any real player - keep full AI within half the usual range and run Spigot's cheap inactive tick beyond it. Real players keep their full ranges, so anything near you behaves normally. `1.0` = treat bots like players. |
 | `mob-spawn-representative-every` | `1000` | Paper's per-player mob caps cost mobs x players every tick (each mob adds itself to every nearby player's count; each spawn attempt checks every nearby player). Up to this many bots online every bot counts as a mob-spawning player, exactly like vanilla - an AFK bot at a farm behaves normally. Above it, only one bot in `online / this` counts (chosen by UUID, re-checked as the count changes), so a 10,000-bot crowd costs and spawns mobs like a ~1,000-bot crowd. `0` = every bot always counts. |
 | `distant-update-interval` / `distant-update-range` | `4` / `64.0` | A bot further than `distant-update-range` blocks from **every** player watching it sends its movement every `distant-update-interval` ticks instead of every 2 (staggered by entity id, so the sends spread evenly). Halves the movement packets built for the far part of a crowd a recording player is looking at; bots that close in on a viewer go back to every 2 ticks at once, and gliding bots always update every 2 ticks. `2` = vanilla. |
 | `parallel-movement` | `false` | **Experimental.** Lets a plugin hand the movement physics of all its bots to Janky Paper, which runs them together on worker threads after the plugin's tick - see [Parallel bot movement](#parallel-bot-movement-experimental). Does nothing without a plugin that uses it (FPP does). Not benchmarked yet; turn it on, watch the console for `Parallel bot movement:` lines, and turn it off again if bots misbehave. |
@@ -457,7 +472,7 @@ is easy to spot.
 | **Per-tick per-player busywork** | Bots skip the network flush and update their attribute modifiers once a second. The per-tick `PlayerNaturallySpawnCreaturesEvent` is not fired for bots (their spawn radius is kept and re-checked once a second). Endermen never treat a bot as staring at them. | bots |
 | **Mob despawn checks** | With more than 64 players in a world, each mob checks for despawning every 4th tick (staggered) instead of every tick; the random despawn chance is scaled so despawn rates stay the same. | mobs x players |
 | **Crowded entity sections** | Moonrise's per-section entity lists checked for duplicates and removed entries by scanning the whole list - in a crowd, thousands of bots per section, several times per bot crossing a section border. Lists above 32 entries now keep a hash index (O(1) add/remove). Helps any crowded area, not just bots. | bots x bots |
-| **Block-effect walk of plain ground** | Every tick, every moving entity walks each block its box swept through and asks it to react (cobweb, fire, portal, pressure plate, berry bush, powder snow, fluids - vanilla's `entityInside`), step by step with a lambda per block and an effect-collector flush - 3.5% of a 10,000-bot roam tick, almost all of it over blocks where nothing can happen. The blocks of the swept box are now read once; when none has a fluid and none of their block classes overrides `entityInside` (air, grass, flowers, slabs, carpet... - decided per class), the walk and the flush are skipped. Water also counts as inert for anything that isn't burning (its only reaction is putting out fire, and the fire ticks are reset at the end either way) - a crowd partly standing in a lake used to take the full walk for every bot in the water. Exact: such a visit has no effect. Real players (the "enter block" advancement trigger) and ender pearls always take the full walk. Applies to mobs too. | entities |
+| **Block-effect walk of plain ground** | Every tick, every moving entity walks each block its box swept through and asks it to react (cobweb, fire, portal, pressure plate, berry bush, powder snow, fluids - vanilla's `entityInside`), step by step with a lambda per block and an effect-collector flush - 3.5% of a 10,000-bot roam tick, almost all of it over blocks where nothing can happen. The blocks of the swept box are now read once; when none has a fluid and none of their block classes overrides `entityInside` (air, grass, flowers, slabs, carpet... - decided per class), the walk and the flush are skipped. Water also counts as inert for anything that isn't burning and was already in the water (it puts out fire and, on 26.4 and newer, breaks a fall; neither changes anything then) - a crowd partly standing in a lake used to take the full walk for every bot in the water. Exact: such a visit has no effect. Real players (the "enter block" advancement trigger) and ender pearls always take the full walk. Applies to mobs too. | entities |
 | **Nearest-player searches in 3D** | The [player grid](#player-grid-mob-nearest-player-searches) bounded its searches by horizontal distance only, so a mob in a cave under a crowd (or a bird above it) could not rule out any part of the crowd and checked every bot in it - 43% of the server thread with 10,000 bots standing over a cave system. The grid now keeps each square's height range (and a player moving more than a block vertically goes on the overflow list like a horizontal move), so 3D searches skip whole squares above or below. Exact. | mobs x bots |
 | **Pose checks** | Every player tick checks whether the body fits its pose: vanilla tests the swimming box first, then the desired pose. Every pose except sleeping contains the swimming box, so when the desired pose fits, the swimming test is skipped (one collision query instead of two). Exact. Applies to real players too. | bots |
 | **Locator-bar updates nobody receives** | Every entity move (bots and mobs) read the transmit-range attribute and built several set views and copies for the waypoint manager, even in a world with no player receiving waypoints. Skipped there. | entities |
@@ -653,7 +668,7 @@ values.
 | All game logic in the world: players, bots, mobs, redstone, block updates, plugins' sync tasks | **1 main thread** | unchanged (as in Paper) |
 | Chunk loading, generation, lighting | Moonrise worker pool | **cores - 2** (min 1). Paper: about a quarter of the cores |
 | Chunk/region file I/O | Moonrise I/O pool | **cores / 4, between 1 and 4** |
-| Networking | Netty threads | unchanged (`spigot.yml` `settings.netty-threads`) |
+| Networking | Netty threads | unchanged (`misc.netty-threads` in `paper-global.yml`; up to 26.3 `settings.netty-threads` in `spigot.yml`) |
 | Bot route planning (FPP) | bot worker threads | cores / 2 (FPP's choice), below normal priority |
 | Bot movement physics (FPP, with `bots.parallel-movement`) | movement workers + the server thread | cores - 1 workers, normal priority, only while the server thread waits for them |
 
@@ -851,7 +866,7 @@ Player IP addresses are masked (`85.226.***.**`) in every line Paper logs them i
 
 ### Building
 
-Everything below runs inside a version's folder - `cd versions/26.3` (or open that folder in the IDE) for the
+Everything below runs inside a version's folder - `cd versions/26.4.1` (or open that folder in the IDE) for the
 newest one. From the repository root, `./gradlew buildJar-<version>` does the whole build for you.
 
 ```bash
@@ -924,7 +939,7 @@ Where the patches hook in (each change is marked `// Janky Paper - <why>` in the
 | `Commands` | no command tree for bots |
 | `Level` | loaded-only reads on bot worker threads |
 | `MinecraftServer`, `DedicatedServer` | focus mode tick and start-up |
-| `PluginInitializerManager` (paper-server) | `ConfigMigration` runs first, before `server.properties`, `spigot.yml` and the Paper configs load |
+| `PluginInitializerManager` (paper-server) | `ConfigMigration` runs first, before `server.properties` and the Paper configs load (and before Paper imports an old `spigot.yml`) |
 | `MoonriseCommon` (paper-server) | chunk worker / I/O thread defaults |
 | `PaperCommands` (paper-server) | `/focus` registration |
 

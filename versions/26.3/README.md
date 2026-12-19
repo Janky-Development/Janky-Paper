@@ -21,8 +21,8 @@ Paper's changes are patches on top of it.
 
 | | |
 |---|---|
-| Minecraft | **26.3**, **26.2, 26.1.2, 26.1.1 and 1.21.11** - each a project in `versions/<version>/` on `main` (`mcVersion` in its `gradle.properties`); 26.1 clients join the 26.1.x jars ([Minecraft versions](#minecraft-versions)) |
-| Based on Paper | commit `7e88a0da385c201f00011ce5eef1834d391e4023` (`paperRef`) |
+| Minecraft | **26.3** (`mcVersion` in `gradle.properties`) - its code lives in `versions/26.3/` on `main` (edit it there); the `ver/26.3` branch is a read-only copy of its newest released code |
+| Based on Paper | commit `7e88a0da385c201f00011ce5eef1834d391e4023` (`paperRef`, Paper 26.3 build 237) |
 | Channel | ALPHA |
 | Java | 25 (Gradle auto-provisions a JetBrains JDK 25 for the dev server) |
 | License | [GPL-3.0](LICENSE) with additional terms - you may fork and change it; see [NOTICE.md](NOTICE.md) and [License](#license) |
@@ -33,8 +33,6 @@ Paper's changes are patches on top of it.
 
 - [Feature overview](#feature-overview)
 - [Running a Janky Paper server](#running-a-janky-paper-server)
-- [Minecraft versions](#minecraft-versions)
-- [Releases](#releases)
 - [Configuration reference (`config/janky-paper.yml`)](#configuration-reference-configjanky-paperyml)
 - [Commands and permissions](#commands-and-permissions)
 - [Lightweight bots](#lightweight-bots)
@@ -73,8 +71,7 @@ Paper's changes are patches on top of it.
 ### Getting the jar
 
 Download it from the [GitHub releases](https://github.com/Janky-Development/Janky-Paper/releases). There's a
-`janky-paper-<minecraft version>-<release>.jar` for every supported Minecraft version (see
-[Releases](#releases)). Jars from anywhere else are unofficial, and the Janky Paper developers aren't
+`janky-paper-<minecraft version>-<release>.jar` for every supported Minecraft version. Jars from anywhere else are unofficial, and the Janky Paper developers aren't
 responsible for them (see [License](#license)). Or build it yourself (see [Developing Janky Paper](#developing-janky-paper)):
 
 ```bash
@@ -82,9 +79,7 @@ responsible for them (see [License](#license)). Or build it yourself (see [Devel
 ```
 
 The server jar lands in `dist/jankypaper-paperclip-<version>.jar`. It is a Paperclip jar like Paper's: on
-first start it downloads the vanilla server, patches it and caches it under `cache/` and `libraries/`. Swap
-`26.3` for any other version, or run `./gradlew buildAllJars` for all of them (see
-[Minecraft versions](#minecraft-versions)).
+first start it downloads the vanilla server, patches it and caches it under `cache/` and `libraries/`.
 
 ### Starting it
 
@@ -172,141 +167,6 @@ Measured on the dev server with everything here enabled, live heap after GC was 
 your worlds and plugins need, and give the JVM headroom for G1 (`-Xmx` well above the live heap). The
 biggest per-bot memory costs that Paper normally has (advancement progress, locator-bar connections,
 nearby-player arrays) are removed for bots - see [Lightweight bots](#lightweight-bots).
-
----
-
-## Minecraft versions
-
-Like Paper, each Janky Paper jar runs exactly one Minecraft version, so use the jar that matches the version
-your players are on. Every version has the same features, config file and commands. All of them live on
-`main`, each as a complete project in `versions/<version>/` (listed in `versions.txt`); the repository root only
-holds the docs, CI and the build that drives those folders. Each version also has a `ver/<version>` branch, but
-that's a read-only mirror the release workflow writes (see [Releases](#releases)) - always change the code on
-`main`.
-
-| Minecraft | Folder on `main` | Mirror branch | Based on Paper | Java |
-|---|---|---|---|---|
-| 26.3 | `versions/26.3` | `ver/26.3` | `7e88a0da` (26.3 build 237) | 25 |
-| 26.2 | `versions/26.2` | `ver/26.2` | `e4d6dfd1` (26.2 build 135) | 25 |
-| 26.1.2 | `versions/26.1.2` | `ver/26.1.2` | `e4e17fc9` (26.1.2 build 74) | 25 |
-| 26.1.1 | `versions/26.1.1` | `ver/26.1.1` | `77c0866f` (26.1.1 build 29) | 25 |
-| 1.21.11 | `versions/1.21.11` | `ver/1.21.11` | `c5eb0790` (1.21.11 build 132) | 21 |
-
-**Minecraft 26.1** has no jar of its own. 26.1, 26.1.1 and 26.1.2 all use network protocol 775, so 26.1
-clients join the 26.1.2 (or 26.1.1) jar directly, which is also how Paper handled it. Paper never released a
-26.1 build: its 26.1 code still had features unapplied (Anti-Xray, per-player mob spawns, hopper
-optimizations, ...), and Mojang's 26.1.1 hotfix changed code that Paper's finished patches depend on. A
-world opened on 26.1.2 is upgraded and can't go back to a 26.1 server.
-
-### Building every version
-
-Everything is in the **janky versions** task group of the root project. In IntelliJ that's the Gradle tool
-window under janky-paper-versions → Tasks → janky versions; double-click a task to run it. From a terminal:
-
-```bash
-./gradlew buildJar-26.2        # one version's server jar -> dist/
-./gradlew buildAllJars         # every version, one after another -> dist/
-./gradlew listVersions         # versions and their folders
-```
-
-| Task | What it does |
-|---|---|
-| `buildJar-<version>` | Builds that version's server jar and copies it into `dist/` (replacing older builds of the same version) |
-| `buildAllJars` | `buildJar-<version>` for every version, one at a time |
-| `applyPatches-<version>` | Only applies that version's patches, e.g. before opening its folder in the IDE |
-| `listVersions` | Prints each version and its folder |
-
-Every version builds in its `versions/<version>/` folder with that folder's own Gradle wrapper (run on a
-JDK 21 toolchain, without a daemon), and applies its patches first. If that folder's
-generated sources (`paper-server/`, `paper-api/`, the Minecraft sources) have uncommitted edits, the build
-stops instead of throwing them away. Each version's generated sources take 2-3 GB once its patches are
-applied. `build-all-versions.sh` / `build-all-versions.bat` are shortcuts: no arguments runs `buildAllJars`,
-and versions as arguments run their `buildJar-<version>` tasks.
-
-To work on a version itself (write a change, port it, run its dev server), open its `versions/<version>/`
-folder as its own Gradle project in the IDE, or run `./gradlew <task>` inside it. It has the normal Janky
-Paper tasks for that version (everything under [Developing Janky Paper](#developing-janky-paper)). The root
-project only has the **janky versions** tasks.
-
-### What differs between versions
-
-Only the internals that Minecraft or Paper changed between versions:
-
-* **1.21.11** runs on Java 21 and uses Paper's Spigot-mapping setup. `createPaperclipJar` builds the
-  Mojang-mapped jar (what Paper ships), and `createReobfPaperclipJar` builds the Spigot-mapped one.
-* **26.1.2 and older** have no `janky-paper-checkstyle` module, because Paper only added checkstyle in 26.2.
-* **26.2 and older** don't have the `mob_visibility` item component, so the player grid's equipment
-  visibility boost is always 1, which matches vanilla on those versions. Two console-noise tweaks (the FMA CPU-flag
-  line and the services `Environment:` line) are absent because those versions never print those lines.
-* On **26.1.2 and 26.1.1**, the guard for a dimension folder missing its world-gen-settings file lives in
-  `PaperWorldLoader#loadInitialWorld`. Paper only added the per-dimension check in 26.2. Before 26.1 (so on
-  1.21.11), every world keeps its world-gen settings in its own `level.dat`, so the guard isn't needed.
-* **26.1.1** has no `ServerConnectionListener#handleAllDisconnections` (Paper added it in 26.1.2), so the
-  shutdown guard for a connection without a channel isn't there either.
-* On **1.21.11**, Paper has no cached locator-bar flag yet, so bots are kept off the locator bar in the
-  per-player check instead. `ChunkPos` uses `x`/`z` fields there instead of record accessors.
-
-### Keeping the versions in sync
-
-Make a change in the newest version (`versions/26.3/`) first. Then make the same change in each older
-`versions/<version>/` folder, newest to oldest, in the same commit or later ones: a patch file can usually be copied over as it is, then
-run `./gradlew applyAllPatches` in that folder. If hunks fail, port them in the generated sources, run
-`fixupMinecraftSourcePatches` / `fixupPaperServerFilePatches` and then the matching `rebuild...` task
-(see [Making changes](#making-changes)). paperweight applies the `build.gradle.kts.patch` files strictly, so a
-hunk whose context lines differ fails even when its change still fits. Copy Paper's build script into place,
-apply the change by hand, and run `./gradlew rebuildPaperSingleFilePatches`.
-
----
-
-## Releases
-
-Releases are built and published by GitHub Actions. Commit and push `main`; there's nothing else to run:
-
-1. **Build** - every push to `main` runs CI (**Patch and Build**, `.github/workflows/build.yml`). It works out
-   which Minecraft versions' code changed (`.github/scripts/janky_lines.py plan`) and builds only those, in
-   parallel, one job each: apply patches, build, run the tests, create the jar. Each passing build uploads its
-   jar to the **Development builds (CI)** pre-release (tag `ci-builds`), labelled with the code it was built
-   from. That pre-release always holds the newest tested jar of each version, for anyone who wants to try
-   changes before a release.
-2. **Release** - when CI finishes, the **Release** workflow (`.github/workflows/release.yml`, logic in
-   `.github/scripts/release.py`) publishes the versions that changed.
-3. **Sync** - the same workflow then updates each `ver/<version>` mirror branch to the code of that version's
-   newest released jar, as a commit authored like the `main` commit it comes from.
-
-What goes into a release:
-
-| Situation | Release number | Jars in the release |
-|---|---|---|
-| First release | `releaseVersion` from `main`'s `gradle.properties` (**1.0**) | Every Minecraft version |
-| You raised `releaseVersion` on `main` (e.g. to `1.1` or `2.0`) | Exactly that number | Every Minecraft version |
-| Anything else | One patch up from the last release (`1.0` → `1.0.1` → `1.0.2`) | Only the Minecraft versions whose code changed since their last release |
-
-* **What counts as a change:** each version's code is fingerprinted (its folder's files, without docs and CI
-  files: `*.md`, `LICENSE`, `.github/`, `.editorconfig`, `.gitignore`, `versions.txt`, the build-all scripts).
-  A version is built and released only when its fingerprint
-  differs from its last release, so a change to `versions/26.2/` never rebuilds 26.3 or 1.21.11. Unchanged
-  versions reuse their last jar in a full release, renamed to the new number.
-* **CI gates every release:** a version is only released from a jar CI built from exactly its current code,
-  and CI only uploads a jar when the build and tests pass and the jar boots: `.github/scripts/smoke_test.sh` starts
-  it once with Paper's old defaults (so the config migration runs), stops it from the console and checks its build
-  id. That matters because servers install releases by themselves ([Updates](#updates)). A full release waits until every version is
-  ready. A patch release ships the ready versions now; a version whose build failed is retried by the next
-  push and follows in a later release.
-* **Release notes:** every release lists all versions with a link to each one's current jar, so a patch
-  release still points to the jars of the versions it didn't rebuild.
-* **`release-manifest.json`:** attached to each release, it records the `main` commit, folder, code
-  fingerprint and build id each jar came from, and the release it was published in. The next run compares against it.
-* **Mirror branches:** `ver/<version>` always holds exactly the code of that version's released jar, plus
-  `main`'s `LICENSE`, `NOTICE.md` and `CREDITS.md`, so it can still be cloned and built on its own. Never
-  commit to a mirror branch: the next sync builds on top of it from `main` and your change would not be in any
-  jar.
-* **Manual runs:** run **Patch and Build** from the Actions tab with **build all** to rebuild every version.
-  Run **Release** with **full** to ship every version without raising `releaseVersion`, or **dry run** to only
-  show what would be released and synced.
-* **Free-plan limits (private repository):** jars are kept as release files, not Actions artifacts, because
-  artifacts count against the 0.5 GB Actions storage shared by the whole organization. CI minutes still count:
-  building one version is about 15 minutes, and only changed versions are built. In a public repository,
-  Actions minutes and storage are free.
 
 ---
 
@@ -851,9 +711,6 @@ Player IP addresses are masked (`85.226.***.**`) in every line Paper logs them i
 
 ### Building
 
-Everything below runs inside a version's folder - `cd versions/26.3` (or open that folder in the IDE) for the
-newest one. From the repository root, `./gradlew buildJar-<version>` does the whole build for you.
-
 ```bash
 ./gradlew applyAllPatches      # clone Paper, decompile Minecraft, apply all patches (slow the first time)
 ./gradlew build                # compile + run the tests (what CI runs after applyAllPatches)
@@ -880,10 +737,6 @@ Runs in `run/` with `--nogui`. Knobs: `-Ppaper.runWorkDir=...`, `-Ppaper.runMemo
 can exceed the watchdog's limit).
 
 ### Project layout
-
-The repository root holds the docs, `.github/` (CI and releases), `versions.txt` and the small build with the
-**janky versions** tasks. Each Minecraft version is a folder in `versions/`, laid out like this
-(paths relative to `versions/<version>/`):
 
 | Directory | Tracked in git? | Purpose |
 |---|---|---|
@@ -953,15 +806,8 @@ moves. [CONTRIBUTING.md](CONTRIBUTING.md) has the full contributor guide.
 
 ### Updating upstream Paper
 
-Each `versions/<version>/` folder pins its own `paperRef` in its `gradle.properties`. Set it to the new Paper
-commit, run `./gradlew applyAllPatches` in that folder, fix any patch conflicts (see `*.rej` files), rebuild
-patches, commit ([Minecraft versions](#minecraft-versions)). When a new Minecraft version comes out, copy the
-newest folder to `versions/<new version>/` and move the copy to the new version. Then add it at the top of
-`versions.txt` with a `ver/<new version>` mirror branch (the first release creates it) and add the new version
-to the Minecraft version list in the issue forms (`.github/ISSUE_TEMPLATE/`).
-
-Contributing guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md), and security reports go through
-[SECURITY.md](SECURITY.md).
+Set `paperRef` in `gradle.properties` to the new Paper commit, run `./gradlew applyAllPatches`, fix any patch
+conflicts (see `*.rej` files), rebuild patches, commit.
 
 ---
 

@@ -1,0 +1,11 @@
+--- a/src/main/java/io/papermc/paper/configuration/WorldConfiguration.java
++++ b/src/main/java/io/papermc/paper/configuration/WorldConfiguration.java
+@@ -1047,7 +_,7 @@
+             through walls.""")
+         public boolean fixItemsMergingThroughWalls = false;
+         @Comment("The maximum number of primed TNT entities ticked per tick. Set to 0 or below to disable the limit.")
+-        public int maxTntPerTick = 100;
++        public int maxTntPerTick = Integer.MAX_VALUE; // Janky Paper - no TNT cap by default
+         @Comment("Prevent enderpearls from storing the thrower when in an unloaded chunk.")
+         public boolean disableUnloadedChunkEnderpearlExploit = false;
+         @Comment("Instructs the server to keep Primed TNT entities from moving in flowing water.")

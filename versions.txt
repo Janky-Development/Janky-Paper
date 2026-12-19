@@ -11,6 +11,8 @@
 # the 26.1.x jars.
 #
 # <minecraft version>  <folder on main>  <mirror branch>
+26.4.1   versions/26.4.1   ver/26.4.1
+26.4     versions/26.4     ver/26.4
 26.3     versions/26.3     ver/26.3
 26.2     versions/26.2     ver/26.2
 26.1.2   versions/26.1.2   ver/26.1.2
