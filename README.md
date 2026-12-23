@@ -121,29 +121,51 @@ stays as you set it.
 
 ### Updates
 
-Once the server is up, and then every 6 hours, Janky Paper checks the
-[GitHub releases](https://github.com/Janky-Development/Janky-Paper/releases) and logs where this jar stands:
+During start-up, and then every 6 hours, Janky Paper checks the
+[GitHub releases](https://github.com/Janky-Development/Janky-Paper/releases) and shows where this jar stands. The
+start-up banner has a **Version** section with the build id, the update channel and a status tag:
 
 ```
-[ᴊᴀɴᴋʏ] You are running the latest Janky Paper release for Minecraft 26.4.1 (1.0.8)
-[ᴊᴀɴᴋʏ] Janky Paper 1.0.9 is out for Minecraft 26.4.1 (this server runs 26.4.1-16-909c7a0)
+[ᴊᴀɴᴋʏ] ── Version ───────────────────────────────────
+[ᴊᴀɴᴋʏ]   Build ............. #28 · main@1c4a227 · id 70a772d50afd · 2026-12-19 20:05 UTC
+[ᴊᴀɴᴋʏ]   Channel ........... stable · auto-update on
+[ᴊᴀɴᴋʏ]   Status ............ [LATEST] newest release for Minecraft 26.4.1 (1.0.10, build 70a772d50afd)
 ```
+
+| Tag | Meaning |
+|---|---|
+| `LATEST` | This jar has the newest release's code for its Minecraft version. |
+| `OUTDATED` | A newer jar is out for this Minecraft version: a release, or a beta build on the beta channel. With auto-update on, it's downloaded right away. |
+| `UPDATE READY` | The newer jar is already in place and runs after the next restart. |
+| `BETA` | A beta build: CI built it from code that's newer than the latest release. |
+| `DEV` | A local build of code newer than the latest release. Never replaced automatically. |
+| `CUSTOM`, `UNRELEASED` | The commit isn't on the public repository, or no release has a jar for this Minecraft version yet. |
+| `UNCHECKED`, `UNKNOWN` | Update checks are off, or GitHub couldn't be reached. |
+| `CHECKING` | Banner only: GitHub hadn't answered when the server finished starting. The result follows in the log. |
+
+`/version` shows the same tag after the version number, with the build id and the channel. The periodic checks
+only log when something changed.
 
 It compares **code and builds**, not version numbers: a release only counts as an update when it changed this
 Minecraft version's code (a release that only touched 1.21.11 doesn't nag a 26.4.1 server), even if it reuses a release
-number you already run - a beta 1.2 is still flagged when 1.2 ships with more changes. The periodic checks only log
-when something changed. `/version` shows the same status.
+number you already run - a beta 1.2 is still flagged when 1.2 ships with more changes.
 
-**Build ids.** Every build gets a random id (`Janky-Build-Id` in the jar's manifest, shown by `/version` as
-`id 3fa9c1d20b7e` and in the update log lines). CI writes it into the release manifest, so a server running exactly
-the released jar knows it without asking GitHub anything else, and "already installed" is tracked per build, never
-per release number. Jars you build yourself get a `local-...` id and are never replaced automatically.
+**Build ids.** Every build gets a random id (`Janky-Build-Id` in the jar's manifest, shown in the banner and by
+`/version` as `id 3fa9c1d20b7e`). CI writes it into the beta build's label and the release manifest, so a server
+running exactly the released jar knows it without asking GitHub anything else, and "already installed" is tracked per
+build, never per release number. Jars you build yourself get a `local-...` id and are never replaced automatically.
 
-**Automatic updates** (on by default): when a newer release is out, Janky Paper downloads the jar for **the same
-Minecraft version** (it never switches you to another one), checks its size and SHA-256 against the release, keeps
-your current jar in `cache/janky-update/previous/` and puts the new jar in place of the one the server was started
-with. It never restarts the server - the new version runs after your next restart, and the
-[config migration](#switching-an-existing-server-to-janky-paper) runs then if it brings new defaults.
+**Beta builds.** Every push to `main` that passes CI refreshes the
+[beta builds](https://github.com/Janky-Development/Janky-Paper/releases/tag/ci-builds): the newest boot-tested jar
+for each Minecraft version, often with code that no release has yet. A push only becomes a release when it asks for
+one ([Releases](https://github.com/Janky-Development/Janky-Paper#releases)). Set `updates.channel: beta` to install beta builds automatically. The default, `stable`,
+only installs releases; a server you put on a beta build by hand stays on it until a release has newer code.
+
+**Automatic updates** (on by default): when a newer release is out (or a newer beta build, on the beta channel),
+Janky Paper downloads the jar for **the same Minecraft version** (it never switches you to another one), checks its
+size and SHA-256 against GitHub, keeps your current jar in `cache/janky-update/previous/` and puts the new jar in
+place of the one the server was started with. It never restarts the server - the new version runs after your next
+restart, and the [config migration](#switching-an-existing-server-to-janky-paper) runs then if it brings new defaults.
 
 * **Linux / macOS (and most hosting panels):** the jar is replaced right away; the running server keeps using the
   old file until it stops.
@@ -153,7 +175,8 @@ with. It never restarts the server - the new version runs after your next restar
 * It only works when the server is started as `java -jar <the Janky Paper jar>` - not from an IDE or Gradle.
 * Turn it off with `updates.auto-update: false` (you still get the log line with the download link), or turn the
   checks off entirely with `updates.check: false` or Paper's `update-checker.enabled: false` in `paper-global.yml`.
-* Development builds (CI jars of newer code, local builds, forks) are never replaced.
+* Local builds and forks are never replaced. A beta build is only replaced by a newer jar: a newer beta build on the beta
+  channel, or a release with newer code.
 
 ### What the startup log shows
 
@@ -253,6 +276,9 @@ Only the internals that Minecraft or Paper changed between versions:
 * On **26.4 and newer**, Minecraft resets an entity's fall distance in the same block walk that `InertBlocks` skips. So
   ladders, vines and the other `fall_damage_resetting` blocks never count as inert there, and water only does for an
   entity that was already in it.
+* On **26.4 and newer**, Minecraft sends only its own argument types in the command tree, so Janky Paper turns a plain Brigadier type that a plugin
+  adds in `AsyncPlayerSendCommandsEvent` into the matching Minecraft one (`SerializableArgument#castOrThrow`). Older versions send Brigadier's types as
+  they are and don't need this.
 * On **26.1.2 and 26.1.1**, the guard for a dimension folder missing its world-gen-settings file lives in
   `PaperWorldLoader#loadInitialWorld`. Paper only added the per-dimension check in 26.2. Before 26.1 (so on
   1.21.11), every world keeps its world-gen settings in its own `level.dat`, so the guard isn't needed.
@@ -280,11 +306,11 @@ Releases are built and published by GitHub Actions. Commit and push `main`; ther
 1. **Build** - every push to `main` runs CI (**Patch and Build**, `.github/workflows/build.yml`). It works out
    which Minecraft versions' code changed (`.github/scripts/janky_lines.py plan`) and builds only those, in
    parallel, one job each: apply patches, build, run the tests, create the jar. Each passing build uploads its
-   jar to the **Development builds (CI)** pre-release (tag `ci-builds`), labelled with the code it was built
-   from. That pre-release always holds the newest tested jar of each version, for anyone who wants to try
-   changes before a release.
+   jar to the **Beta builds (CI)** pre-release (tag `ci-builds`), labelled with the code it was built from.
+   That pre-release always holds the newest tested jar of each version: the beta builds ([Updates](#updates)).
 2. **Release** - when CI finishes, the **Release** workflow (`.github/workflows/release.yml`, logic in
-   `.github/scripts/release.py`) publishes the versions that changed.
+   `.github/scripts/release.py`) publishes the versions that changed - if the push asks for a release:
+   a commit since the last release has `[release]` in its message. Without one, the push only refreshes the beta builds.
 3. **Sync** - the same workflow then updates each `ver/<version>` mirror branch to the code of that version's
    newest released jar, as a commit authored like the `main` commit it comes from.
 
@@ -294,7 +320,8 @@ What goes into a release:
 |---|---|---|
 | First release | `releaseVersion` from `main`'s `gradle.properties` (**1.0**) | Every Minecraft version |
 | You raised `releaseVersion` on `main` (e.g. to `1.1` or `2.0`) | Exactly that number | Every Minecraft version |
-| Anything else | One patch up from the last release (`1.0` → `1.0.1` → `1.0.2`) | Only the Minecraft versions whose code changed since their last release |
+| A commit since the last release has `[release]` in its message, or you run **Release** by hand | One patch up from the last release (`1.0` → `1.0.1` → `1.0.2`) | Only the Minecraft versions whose code changed since their last release |
+| Anything else | No release: the push only refreshes the beta builds | - |
 
 * **What counts as a change:** each version's code is fingerprinted (its folder's files, without docs and CI
   files: `*.md`, `LICENSE`, `.github/`, `.editorconfig`, `.gitignore`, `versions.txt`, the build-all scripts).
@@ -316,8 +343,8 @@ What goes into a release:
   commit to a mirror branch: the next sync builds on top of it from `main` and your change would not be in any
   jar.
 * **Manual runs:** run **Patch and Build** from the Actions tab with **build all** to rebuild every version.
-  Run **Release** with **full** to ship every version without raising `releaseVersion`, or **dry run** to only
-  show what would be released and synced.
+  Run **Release** by hand to publish a patch release without a `[release]` commit, with **full** to ship every
+  version without raising `releaseVersion`, or with **dry run** to only show what would be released and synced.
 * **Free-plan limits (private repository):** jars are kept as release files, not Actions artifacts, because
   artifacts count against the 0.5 GB Actions storage shared by the whole organization. CI minutes still count:
   building one version is about 15 minutes, and only changed versions are built. In a public repository,
@@ -411,6 +438,7 @@ config-version: 1            # written by Janky Paper - which default changes th
 | `check` | `true` | Check the Janky Paper releases once the server is up and every `check-interval-hours`, and log whether a newer release changed this Minecraft version's code ([Updates](#updates)). `false` (or Paper's `update-checker.enabled: false`) turns the checks, and with them automatic updates, off. |
 | `check-interval-hours` | `6` | Hours between checks while the server runs (`0` = only at start-up, up to 168). Each check is two GitHub API requests; GitHub allows 60 an hour per IP address. |
 | `auto-update` | `true` | Download the newer jar for this same Minecraft version, verify it (size + SHA-256), keep the old jar in `cache/janky-update/previous/` and put the new one in place of the jar the server was started with. It runs after the next restart; nothing restarts by itself. On Windows the swap happens right after the server stops. Needs the server started as `java -jar <Janky Paper jar>`. |
+| `channel` | `stable` | `stable` only installs releases. `beta` also installs beta builds: the newest jar CI built and boot-tested for this same Minecraft version, often from code that isn't released yet ([Updates](#updates)). Local builds are never replaced. |
 
 ---
 
@@ -811,6 +839,7 @@ spread out the bots are, and what else runs.
 | Plugins log `Invalid Bukkit version format: 26.3.local-SNAPSHOT`, `Incompatible version 26.3.local-SNAPSHOT` or `Found Minecraft: 26.3.local` | The jar was built by a Janky Paper that reported `<mc>.local-SNAPSHOT`. Rebuild it: builds now report `26.3.build.<n>-alpha` like Paper's own, which plugin version parsers understand. |
 | Nobody can join; the console repeats `Failed to initialize a channel. Closing` with `zip file closed` and a plugin's name | A plugin that failed to enable (usually built for another Minecraft version) left a channel initialization listener behind, and every new connection died in it. Janky Paper now removes those listeners when the plugin is disabled and keeps the connection alive if a listener throws - but update or remove the plugin named in the trace. |
 | `Exception stopping the server ... "connection.channel" is null` on shutdown | Those dead connections had no channel to close, which aborted the shutdown **before the worlds were saved**. Fixed; it was a symptom of the row above. |
+| Nobody gets command suggestions on 26.4 or newer, not even for vanilla commands, and the console repeats `Error executing task on Server` with `UnsupportedOperationException: Invalid argument type: integer()` (or `string()`, `bool()`, ...) | A plugin added plain Brigadier nodes to the command tree in `AsyncPlayerSendCommandsEvent` (LuckPerms does this through commodore). Minecraft 26.4 sends only its own argument types to the client, so one such node broke the whole tree for that player, and Paper doesn't support adding them there ([PaperMC/Paper#14549](https://github.com/PaperMC/Paper/issues/14549)). Fixed: Janky Paper now turns Brigadier's integer, long, float, double, bool and string arguments into Minecraft's own. If the message names some other type, a plugin added an argument type of its own: find it by removing plugins one at a time, and report it to its author. |
 | A plugin says Minecraft/Paper 26.3 is not supported, or throws on enable with a `1.21.x`/`26.1`/`26.2` version in its name | Not a Janky Paper problem - it does not support 26.3 on Paper either (seen: AxiomPaper built for 1.21.11, InvSee++ 0.31.x, FastAsyncWorldEdit 2.15.x, CoreProtect 24, ViaVersion 5.12.0). Update it. BungeeCord/Velocity plugins (`raknetify-bungee-*.jar`) do not belong in `plugins/`. |
 | Bots stall before walking, or walk oddly, after a roam/follow | Set FPP's `pathfinding.async-search: false` and reload FPP. If that fixes it, the worker-thread searches are the cause - report it. |
 | Bots don't keep farms / chunks around them loaded | Raise `bots.view-distance` and `bots.simulation-distance` (or FPP's `performance.bot-view-distance`). |
