@@ -4,8 +4,9 @@ name: Patch and Build
 # A push to main builds only the versions whose code is neither released nor already built (.github/scripts/
 # janky_lines.py plan) - in parallel, one job each - and uploads each jar to the "ci-builds" pre-release, labelled with
 # the fingerprint of the code it was built from and its random build id (Janky-Build-Id). Every jar is booted once
-# (.github/scripts/smoke_test.sh) before it is uploaded. The Release workflow then publishes them and updates the ver/*
-# mirror branches. Pull requests build (and boot) the versions they change.
+# (.github/scripts/smoke_test.sh) before it is uploaded: those jars are the beta builds. The Release workflow then
+# publishes them as a release when the push asks for one ([release] in a commit message) and updates the ver/* mirror
+# branches. Pull requests build (and boot) the versions they change.
 on:
   push:
     branches: [ main ]
@@ -111,9 +112,11 @@ jobs:
           jar=$(ls janky-paper-server/build/libs/jankypaper-paperclip-*.jar | grep -v -- '-reobf\.jar$' | head -n 1)
           name="janky-paper-$MINECRAFT.jar"
           cp "$jar" "$RUNNER_TEMP/$name"
+          title="Beta builds (CI)"
+          notes="The beta builds: the newest server jar CI built and boot-tested for each Minecraft version, often from code that isn't in a release yet. Servers with updates.channel: beta install them by themselves. The stable releases are the 'Janky Paper <number>' releases, published from these jars when a push asks for a release ([release] in a commit message)."
           gh release view ci-builds >/dev/null 2>&1 || gh release create ci-builds --prerelease --latest=false \
-            --target "${{ github.event.repository.default_branch }}" --title "Development builds (CI)" \
-            --notes "The newest server jar CI built for each Minecraft version: untested in game and not a release. The real releases are the 'Janky Paper <number>' releases; the Release workflow publishes them from here." \
+            --target "${{ github.event.repository.default_branch }}" --title "$title" --notes "$notes" \
             || gh release view ci-builds >/dev/null # another job created it at the same moment
+          gh release edit ci-builds --title "$title" --notes "$notes" >/dev/null || true # older pre-releases still say "Development builds"
           # replaces this version's previous jar (same name); the label records the code it was built from and its build id
           gh release upload ci-builds "$RUNNER_TEMP/$name#$name · code $CODE · build $JANKY_BUILD_ID" --clobber

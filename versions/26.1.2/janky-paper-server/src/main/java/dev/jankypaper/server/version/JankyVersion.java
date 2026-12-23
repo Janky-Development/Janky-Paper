@@ -18,11 +18,14 @@ import java.io.Reader;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
@@ -47,6 +50,12 @@ import org.slf4j.LoggerFactory;
  * without docs), this jar is outdated. Comparing code instead of commits matters: every version is built from
  * {@code main}, so a change to another Minecraft version must not make this one look old. Builds from commits GitHub
  * does not know (local or unpushed) report "custom build"; a failed request never prints a stack trace.</p>
+ *
+ * <p><b>Beta builds</b> are the jars CI keeps on the {@value #BETA_TAG} pre-release: the newest tested jar of each
+ * Minecraft version, built from code that may not be released yet (a push only becomes a release when it asks for
+ * one). A CI-built jar (a build id that isn't {@code local-...}) whose code is newer than the newest release is a beta
+ * build. With {@code updates.channel: beta} the check also offers the beta jar of this Minecraft version as the update
+ * whenever its code is newer than this jar's.</p>
  */
 @NullMarked
 public final class JankyVersion {
@@ -55,8 +64,12 @@ public final class JankyVersion {
     public static final String REPOSITORY_URL = "https://github.com/" + REPOSITORY;
     public static final String RELEASES_URL = REPOSITORY_URL + "/releases";
     public static final String PAPER_URL = "https://github.com/PaperMC/Paper";
+    /** The pre-release CI uploads every tested jar to: the beta builds. */
+    static final String BETA_TAG = "ci-builds";
+    public static final String BETA_URL = RELEASES_URL + "/tag/" + BETA_TAG;
     static final String MANIFEST = "release-manifest.json";
-    private static final String API = "https://api.github.com/repos/" + REPOSITORY;
+    /** -Djankypaper.updater.api=http://127.0.0.1:8080: ask another server than GitHub's API (testing the updater). */
+    private static final String API = System.getProperty("jankypaper.updater.api", "https://api.github.com") + "/repos/" + REPOSITORY;
 
     // Chat colours: the same "amethyst dusk" palette JankyLog uses in the console.
     private static final TextColor PRIMARY = TextColor.color(0xB388FF);
@@ -72,6 +85,9 @@ public final class JankyVersion {
     /** Files whose changes never change a server jar (relative to a version's folder) - same list as janky_lines.py. */
     private static final Pattern NOT_CODE = Pattern.compile(
         "^(.*\\.md|\\.github/.*|\\.idea/.*|\\.gitignore|\\.gitattributes|\\.editorconfig|LICENSE.*|versions\\.txt|build-all-versions\\.(sh|bat))$");
+    /** A beta jar's label on {@value #BETA_TAG}: {@code janky-paper-<mc>.jar · code <fingerprint> · build <id>} (janky_lines.py). */
+    private static final Pattern LABEL_CODE = Pattern.compile("\\bcode ([0-9a-f]{64})\\b");
+    private static final Pattern LABEL_BUILD = Pattern.compile("\\bbuild ([0-9a-f]{6,})\\b");
     private static final DateTimeFormatter BUILD_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'", Locale.ROOT).withZone(ZoneOffset.UTC);
     private static final Logger LOGGER = LoggerFactory.getLogger(JankyVersion.class);
     private static final Gson GSON = new Gson();
@@ -80,24 +96,29 @@ public final class JankyVersion {
     }
 
     /**
-     * A released server jar for this Minecraft version.
+     * A server jar for this Minecraft version that can be installed: a release's, or a beta build's.
      *
-     * @param version the Janky Paper release that holds the jar ({@code 1.0.9})
+     * @param version the Janky Paper release that holds the jar ({@code 1.0.9}); {@code beta} for a beta build
      * @param newest the newest Janky Paper release (a patch release may keep an older release's jar for this version)
-     * @param asset the jar's file name ({@code janky-paper-26.3-1.0.9.jar})
+     * @param asset the jar's file name ({@code janky-paper-26.3-1.0.9.jar}, a beta build's {@code janky-paper-26.3.jar})
      * @param sha256 the jar's SHA-256 as GitHub reports it, or null when it does not
-     * @param pageUrl the newest release's page
-     * @param build the released jar's build id ({@code Janky-Build-Id}), or null for releases from before build ids
+     * @param pageUrl the page of the release (or of the beta builds) that holds the jar
+     * @param build the jar's build id ({@code Janky-Build-Id}), or null for jars from before build ids
+     * @param beta whether this is a beta build ({@value #BETA_TAG}) rather than a release
      */
-    public record Release(String version, String newest, String asset, String downloadUrl, long size, @Nullable String sha256, String pageUrl, @Nullable String build) {
+    public record Release(String version, String newest, String asset, String downloadUrl, long size, @Nullable String sha256, String pageUrl,
+                          @Nullable String build, boolean beta) {
 
         /** What tells this jar apart from every other build: its build id, else its SHA-256, else its file name. */
         public String identity() {
             return this.build != null ? this.build : this.sha256 != null ? this.sha256 : this.asset;
         }
 
-        /** {@code 1.0.9 (build 3fa9c1d20b7e)} - the build id matters when a release number is reused. */
+        /** {@code 1.0.9 (build 3fa9c1d20b7e)}, or {@code beta build 3fa9c1d20b7e} - the build id matters when a release number is reused. */
         public String describe() {
+            if (this.beta) {
+                return "beta build " + (this.build != null ? this.build : this.asset);
+            }
             return this.version + (this.build != null ? " (build " + this.build + ")" : "");
         }
     }
@@ -108,12 +129,17 @@ public final class JankyVersion {
 
     /**
      * This jar's build id: random for every build ({@code Janky-Build-Id} in the server jar's manifest; CI writes the
-     * same id into the release manifest). {@code local-...} for builds made outside CI; null for jars from before
-     * build ids.
+     * same id into the beta build's label and the release manifest). {@code local-...} for builds made outside CI; null
+     * for jars from before build ids. {@code -Djankypaper.updater.testBuild=<id>} pretends another id (testing the updater).
      */
     public static synchronized @Nullable String buildId() {
         if (!buildIdRead) {
             buildIdRead = true;
+            final String test = System.getProperty("jankypaper.updater.testBuild");
+            if (test != null && !test.isBlank()) {
+                buildId = test.trim();
+                return buildId;
+            }
             try {
                 final String value = io.papermc.paper.util.JarManifests.manifest(org.bukkit.craftbukkit.CraftServer.class)
                     .getMainAttributes().getValue(BUILD_ID_ATTRIBUTE);
@@ -131,15 +157,27 @@ public final class JankyVersion {
         return id != null && id.startsWith("local-");
     }
 
-    /** Where this build stands against the newest release. */
+    /** Whether CI built this jar (it has a build id that isn't {@code local-...}): a release's jar or a beta build. */
+    private static boolean ciBuild() {
+        final String id = buildId();
+        return id != null && !id.startsWith("local-");
+    }
+
+    /** Where this build stands against the newest release (and, on the beta channel, the newest beta build). */
     public sealed interface Status {
         /** The newest release's code for this Minecraft version. */
         record Latest(String release) implements Status {}
 
-        /** A newer release changed this Minecraft version's code. */
+        /** A newer jar for this Minecraft version is out: a release, or on the beta channel a beta build. */
         record Outdated(Release release) implements Status {}
 
-        /** Built from newer code than the newest release (a CI or local build of main). */
+        /**
+         * A beta build: CI built this jar from code newer than the newest release ({@code release}). {@code newer} is a
+         * newer beta build of this Minecraft version (installed automatically only on the beta channel), or null.
+         */
+        record Beta(String release, @Nullable Release newer) implements Status {}
+
+        /** Built from newer code than the newest release, outside CI (a local build of main). */
         record Ahead(String release) implements Status {}
 
         /** No release has a jar for this Minecraft version yet. */
@@ -153,6 +191,56 @@ public final class JankyVersion {
 
         /** GitHub could not be asked (offline, rate-limited, unexpected answer). */
         record Failed() implements Status {}
+    }
+
+    /** The tag shown in front of the update status: start-up banner, console lines and the {@code /version} card. */
+    public enum Indicator {
+        LATEST("LATEST", JankyLog.Tone.GOOD, SUCCESS),
+        OUTDATED("OUTDATED", JankyLog.Tone.ATTENTION, WARN),
+        UPDATE_READY("UPDATE READY", JankyLog.Tone.GOOD, SUCCESS),
+        BETA("BETA", JankyLog.Tone.ACCENT, PRIMARY),
+        DEV("DEV", JankyLog.Tone.NEUTRAL, MUTED),
+        CUSTOM("CUSTOM", JankyLog.Tone.NEUTRAL, MUTED),
+        UNRELEASED("UNRELEASED", JankyLog.Tone.NEUTRAL, MUTED),
+        UNCHECKED("UNCHECKED", JankyLog.Tone.NEUTRAL, MUTED),
+        UNKNOWN("UNKNOWN", JankyLog.Tone.ATTENTION, WARN),
+        CHECKING("CHECKING", JankyLog.Tone.NEUTRAL, MUTED);
+
+        private final String label;
+        private final JankyLog.Tone tone;
+        private final TextColor color;
+
+        Indicator(final String label, final JankyLog.Tone tone, final TextColor color) {
+            this.label = label;
+            this.tone = tone;
+            this.color = color;
+        }
+
+        public String label() {
+            return this.label;
+        }
+
+        public JankyLog.Tone tone() {
+            return this.tone;
+        }
+
+        /** {@code [LATEST]} in its colour, for chat. */
+        public Component component() {
+            return Component.text("[" + this.label + "]", this.color, TextDecoration.BOLD);
+        }
+
+        public static Indicator of(final Status status) {
+            return switch (status) {
+                case Status.Latest ignored -> LATEST;
+                case Status.Outdated outdated -> JankyUpdater.installed(outdated.release()) ? UPDATE_READY : OUTDATED;
+                case Status.Beta ignored -> BETA;
+                case Status.Ahead ignored -> DEV;
+                case Status.NoRelease ignored -> UNRELEASED;
+                case Status.Custom ignored -> CUSTOM;
+                case Status.Disabled ignored -> UNCHECKED;
+                case Status.Failed ignored -> UNKNOWN;
+            };
+        }
     }
 
     /** Asks GitHub where this build stands. Blocking (network); call off the main thread. */
@@ -184,24 +272,46 @@ public final class JankyVersion {
             }
             final String released = entry.get("release").getAsString();
             final String path = entry.has("path") ? entry.get("path").getAsString() : "";
-            final String releasedBuild = entry.has("build") ? entry.get("build").getAsString() : null;
-            if (releasedBuild != null && releasedBuild.equals(buildId())) {
-                return new Status.Latest(released + ", build " + releasedBuild); // exactly the released jar
+            final String releasedBuild = string(entry, "build");
+            final String own = buildId();
+
+            final Status status;
+            if (releasedBuild != null && releasedBuild.equals(own)) {
+                status = new Status.Latest(released + ", build " + releasedBuild); // exactly the released jar
+            } else {
+                final JsonObject comparison = getJson(API + "/compare/" + commit.get() + "..." + entry.get("commit").getAsString());
+                if (comparison == null) {
+                    return new Status.Custom(); // a commit never pushed to the Janky Paper repository
+                }
+                status = switch (comparison.get("status").getAsString()) {
+                    case "identical" -> new Status.Latest(released);
+                    case "behind" -> new Status.Ahead(released); // the release's commit is older than this jar's
+                    case "ahead" -> changesCode(comparison, path)
+                        ? new Status.Outdated(release(entry, newest, latest))
+                        : new Status.Latest(released); // only other versions (or docs) changed since this jar was built
+                    default -> new Status.Custom(); // "diverged": built from a branch that isn't main
+                };
             }
 
-            final JsonObject comparison = getJson(API + "/compare/" + commit.get() + "..." + entry.get("commit").getAsString());
-            if (comparison == null) {
-                return new Status.Custom(); // a commit never pushed to the Janky Paper repository
+            if (status instanceof Status.Ahead ahead && ciBuild()) {
+                // CI built this jar from code newer than the newest release: a beta build. ci-builds keeps the newest
+                // tested jar of each version, so another build there that was uploaded after this jar was built is newer.
+                final BetaJar beta = betaJar(info.minecraftVersionName(), newest);
+                final Release newer = beta != null && !beta.release().identity().equals(own) && beta.uploaded().isAfter(info.buildTime())
+                    ? beta.release() : null;
+                return JankyUpdater.betaChannel() && newer != null ? new Status.Outdated(newer) : new Status.Beta(ahead.release(), newer);
             }
-            return switch (comparison.get("status").getAsString()) {
-                case "identical" -> new Status.Latest(released);
-                case "behind" -> new Status.Ahead(released); // the release's commit is older than this jar's
-                case "ahead" -> changesCode(comparison, path)
-                    ? new Status.Outdated(release(entry, newest, latest))
-                    : new Status.Latest(released); // only other versions (or docs) changed since this jar was built
-                default -> new Status.Custom(); // "diverged": built from a branch that isn't main
-            };
-        } catch (final IOException | JsonParseException | IllegalStateException | NullPointerException | UnsupportedOperationException | ClassCastException e) {
+            if (JankyUpdater.betaChannel() && (status instanceof Status.Latest || status instanceof Status.Outdated)) {
+                // the beta channel takes the beta build when its code is newer than the release (it never is older:
+                // a release is always published from the beta build of its code)
+                final BetaJar beta = betaJar(info.minecraftVersionName(), newest);
+                if (beta != null && !beta.release().identity().equals(own) && beta.newerThan(string(entry, "fingerprint"), releasedBuild)) {
+                    return new Status.Outdated(beta.release());
+                }
+            }
+            return status;
+        } catch (final IOException | JsonParseException | IllegalStateException | NullPointerException | UnsupportedOperationException
+                       | ClassCastException | DateTimeParseException e) {
             LOGGER.debug("Janky Paper update check failed", e);
             return new Status.Failed();
         }
@@ -241,11 +351,49 @@ public final class JankyVersion {
         if (jar == null) {
             throw new IOException(assetName + " not found in release v" + version);
         }
-        final String digest = jar.has("digest") && !jar.get("digest").isJsonNull() ? jar.get("digest").getAsString() : null;
         return new Release(version, newest, assetName, jar.get("browser_download_url").getAsString(), jar.get("size").getAsLong(),
-            digest != null && digest.startsWith("sha256:") ? digest.substring("sha256:".length()) : null,
-            latest.get("html_url").getAsString(),
-            entry.has("build") ? entry.get("build").getAsString() : null);
+            sha256(jar), latest.get("html_url").getAsString(), string(entry, "build"), false);
+    }
+
+    /**
+     * The beta build of a Minecraft version on {@value #BETA_TAG}.
+     *
+     * @param fingerprint the code fingerprint its label names (null on old labels)
+     * @param uploaded when CI uploaded it
+     */
+    private record BetaJar(Release release, @Nullable String fingerprint, Instant uploaded) {
+
+        /** Whether its code is newer than the newest release's ({@code releasedCode} / {@code releasedBuild} from the manifest). */
+        boolean newerThan(final @Nullable String releasedCode, final @Nullable String releasedBuild) {
+            if (this.fingerprint != null && releasedCode != null) {
+                return !this.fingerprint.equals(releasedCode);
+            }
+            return this.release.build() != null && !this.release.build().equals(releasedBuild);
+        }
+    }
+
+    /** This Minecraft version's beta build, or null when CI has none. */
+    private static @Nullable BetaJar betaJar(final String minecraft, final String newest) throws IOException {
+        final JsonObject builds = getJson(API + "/releases/tags/" + BETA_TAG);
+        final JsonObject jar = builds == null ? null : asset(builds, "janky-paper-" + minecraft + ".jar");
+        if (jar == null) {
+            return null;
+        }
+        final String label = jar.has("label") && !jar.get("label").isJsonNull() ? jar.get("label").getAsString() : "";
+        final Matcher code = LABEL_CODE.matcher(label);
+        final Matcher build = LABEL_BUILD.matcher(label);
+        final Release release = new Release("beta", newest, jar.get("name").getAsString(), jar.get("browser_download_url").getAsString(),
+            jar.get("size").getAsLong(), sha256(jar), builds.get("html_url").getAsString(), build.find() ? build.group(1) : null, true);
+        return new BetaJar(release, code.find() ? code.group(1) : null, Instant.parse(jar.get("updated_at").getAsString()));
+    }
+
+    private static @Nullable String sha256(final JsonObject asset) {
+        final String digest = string(asset, "digest");
+        return digest != null && digest.startsWith("sha256:") ? digest.substring("sha256:".length()) : null;
+    }
+
+    private static @Nullable String string(final JsonObject object, final String key) {
+        return object.has(key) && !object.get(key).isJsonNull() ? object.get(key).getAsString() : null;
     }
 
     private static @Nullable JsonObject asset(final JsonObject release, final String name) {
@@ -264,7 +412,7 @@ public final class JankyVersion {
     /** GET as JSON; null on 404. Throws on any other non-200 answer (403/429 once rate-limited). */
     private static @Nullable JsonObject getJson(final String url) throws IOException {
         final HttpURLConnection connection = open(url, TIMEOUT_MS);
-        if (url.startsWith("https://api.github.com/")) {
+        if (url.startsWith(API)) {
             connection.setRequestProperty("Accept", "application/vnd.github+json");
         }
         final int code = connection.getResponseCode();
@@ -288,10 +436,15 @@ public final class JankyVersion {
         return connection;
     }
 
+    /** Whether this jar has any version information to compare (a build number or a git commit). */
+    static boolean hasVersionInfo() {
+        final ServerBuildInfo info = ServerBuildInfo.buildInfo();
+        return info.buildNumber().isPresent() || info.gitCommit().isPresent();
+    }
+
     /** Start-up notice, printed asynchronously once the server is up (MinecraftServer, if the update checker is on). */
     public static void logStartupStatus() {
-        final ServerBuildInfo info = ServerBuildInfo.buildInfo();
-        if (info.buildNumber().isEmpty() && info.gitCommit().isEmpty()) {
+        if (!hasVersionInfo()) {
             JankyLog.warn("Development build without version information - update checks skipped");
             return;
         }
@@ -299,20 +452,26 @@ public final class JankyVersion {
     }
 
     /**
-     * The whole {@code /version} card: title, Minecraft / build / API rows, update status, releases link, credits and,
-     * after an update, the previous version. Blocking (network); call off the main thread.
+     * The whole {@code /version} card: title with the update tag, Minecraft / build / API / channel rows, update
+     * status, releases link, credits and, after an update, the previous version. Blocking (network); call off the main thread.
      */
     public static Component versionMessage(final @Nullable String previousVersion) {
         final ServerBuildInfo info = ServerBuildInfo.buildInfo();
+        final Status status = hasVersionInfo() ? checkForUpdates() : null;
         final TextComponent.Builder card = Component.text()
             .append(Component.text("[ᴊᴀɴᴋʏ] " + JankyLog.NAME, PRIMARY, TextDecoration.BOLD))
-            .append(Component.text(" " + info.asString(ServerBuildInfo.StringRepresentation.VERSION_SIMPLE), SOFT));
+            .append(Component.text(" " + info.asString(ServerBuildInfo.StringRepresentation.VERSION_SIMPLE) + " ", SOFT))
+            .append((status != null ? Indicator.of(status) : Indicator.DEV).component());
 
         row(card, "Minecraft", Component.text(info.minecraftVersionName(), SOFT));
-        row(card, "Build", Component.text(build(info), SOFT));
+        row(card, "Build", Component.text(buildLine(), SOFT));
         row(card, "API", Component.text(Bukkit.getBukkitVersion(), SOFT));
-        row(card, "Updates", updates(info));
+        row(card, "Channel", Component.text(JankyUpdater.channelLine(), SOFT));
+        row(card, "Updates", updates(status, info));
         row(card, "Releases", link(RELEASES_URL.substring("https://".length()), RELEASES_URL));
+        if (JankyUpdater.betaChannel() || status instanceof Status.Beta) {
+            row(card, "Beta builds", link(BETA_URL.substring("https://".length()), BETA_URL));
+        }
 
         card.appendNewline().append(Component.text("  Created and owned by ", MUTED))
             .append(person("Pepe-tf"))
@@ -327,16 +486,20 @@ public final class JankyVersion {
         return card.build();
     }
 
-    private static Component updates(final ServerBuildInfo info) {
-        if (info.buildNumber().isEmpty() && info.gitCommit().isEmpty()) {
+    private static Component updates(final @Nullable Status status, final ServerBuildInfo info) {
+        if (status == null) {
             return Component.text("Development build without version information", WARN);
         }
-        return switch (checkForUpdates()) {
+        return switch (status) {
             case Status.Latest latest -> Component.text("You are running the latest release (" + latest.release() + ")", SUCCESS);
             case Status.Outdated outdated -> JankyUpdater.installed(outdated.release())
                 ? Component.text("Janky Paper " + outdated.release().describe() + " is installed - restart the server to run it", SUCCESS)
-                : Component.text("Janky Paper " + outdated.release().describe() + " is out - update from the releases below", WARN);
-            case Status.Ahead ahead -> Component.text("Newer than the latest release (" + ahead.release() + ") - a development build", MUTED);
+                : Component.text("Janky Paper " + outdated.release().describe() + " is out - update from the "
+                    + (outdated.release().beta() ? "beta builds" : "releases") + " below", WARN);
+            case Status.Beta beta -> beta.newer() == null
+                ? Component.text("A beta build, newer than the latest release (" + beta.release() + ")", PRIMARY)
+                : Component.text("A beta build - Janky Paper " + beta.newer().describe() + " is out (updates.channel: beta installs betas by itself)", WARN);
+            case Status.Ahead ahead -> Component.text("Newer than the latest release (" + ahead.release() + ") - a local development build", MUTED);
             case Status.NoRelease ignored -> Component.text("No release for Minecraft " + info.minecraftVersionName() + " yet", MUTED);
             case Status.Custom ignored -> Component.text("Can't check - this commit isn't on the public Janky Paper repository", MUTED);
             case Status.Disabled ignored -> Component.text("Update checker disabled (paper-global.yml / janky-paper.yml)", MUTED);
@@ -344,8 +507,28 @@ public final class JankyVersion {
         };
     }
 
+    /** The short status the start-up banner shows next to its tag. */
+    static String bannerText(final Status status) {
+        final String mc = ServerBuildInfo.buildInfo().minecraftVersionName();
+        return switch (status) {
+            case Status.Latest latest -> "newest release for Minecraft " + mc + " (" + latest.release() + ")";
+            case Status.Outdated outdated -> JankyUpdater.installed(outdated.release())
+                ? outdated.release().describe() + " installed - restart to run it"
+                : outdated.release().describe() + " is out";
+            case Status.Beta beta -> beta.newer() == null
+                ? "beta build, newer than release " + beta.release()
+                : "beta build - " + beta.newer().describe() + " is out";
+            case Status.Ahead ahead -> "local build, newer than release " + ahead.release();
+            case Status.NoRelease ignored -> "no release for Minecraft " + mc + " yet";
+            case Status.Custom ignored -> "this commit isn't on the public repository";
+            case Status.Disabled ignored -> "update checks are off";
+            case Status.Failed ignored -> "GitHub unreachable or rate-limited";
+        };
+    }
+
     /** {@code #142 · main@a1b2c3d · id 3fa9c1d20b7e · 2026-11-14 10:22 UTC}; DEV when there is no build number. */
-    private static String build(final ServerBuildInfo info) {
+    public static String buildLine() {
+        final ServerBuildInfo info = ServerBuildInfo.buildInfo();
         final StringBuilder sb = new StringBuilder();
         sb.append(info.buildNumber().isPresent() ? "#" + info.buildNumber().getAsInt() : "DEV");
         if (info.gitCommit().isPresent()) {

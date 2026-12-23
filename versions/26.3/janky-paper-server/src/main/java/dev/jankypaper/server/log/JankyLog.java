@@ -128,6 +128,22 @@ public final class JankyLog {
         LOGGER.info("{}   {}{}{}", TAG, MUTED, text, RESET);
     }
 
+    /** A line led by a coloured status tag: {@code [ᴊᴀɴᴋʏ] [LATEST] message} (logged at WARN level for {@link Tone#ATTENTION}). */
+    public static void tagged(Tone tone, String tag, String message) {
+        if (tone == Tone.ATTENTION) {
+            LOGGER.warn("{} {}{}[{}]{} {}{}{}", TAG, BOLD, tone.color, tag, RESET, tone.color, message, RESET);
+        } else {
+            LOGGER.info("{} {}{}[{}]{} {}{}{}", TAG, BOLD, tone.color, tag, RESET, tone.color, message, RESET);
+        }
+    }
+
+    /** Banner row with a coloured status tag: {@code   Key ........ [LATEST] detail}. */
+    public static void tagRow(String key, Tone tone, String tag, String detail) {
+        int dots = Math.max(1, KEY_WIDTH - key.length());
+        LOGGER.info("{}   {}{} {}{}{} {}{}[{}]{} {}{}{}", TAG, TEXT, key, DIM, ".".repeat(dots), RESET, BOLD, tone.color, tag, RESET,
+            tone.color, detail, RESET);
+    }
+
     public static String formatDuration(long ms) {
         long totalSec = ms / 1_000;
         long hours = totalSec / 3600;
@@ -146,5 +162,23 @@ public final class JankyLog {
         OK,
         WARN,
         OFF
+    }
+
+    /** Colour of a status tag ({@link #tagged}, {@link #tagRow}). */
+    public enum Tone {
+        /** Teal-green: all good (LATEST). */
+        GOOD(SUCCESS),
+        /** Amber: needs the owner's attention (OUTDATED). */
+        ATTENTION(WARN),
+        /** Amethyst: worth knowing, not a problem (BETA). */
+        ACCENT(PRIMARY),
+        /** Dusty mauve: neutral (DEV, UNCHECKED, ...). */
+        NEUTRAL(MUTED);
+
+        private final String color;
+
+        Tone(String color) {
+            this.color = color;
+        }
     }
 }

@@ -93,7 +93,9 @@ public final class FocusManager {
           auto-update: true downloads the newest jar for this same Minecraft version, verifies it against the release
           (size + SHA-256), keeps the old jar in cache/janky-update/previous/ and puts the new one in place of the jar
           the server was started with - it runs after the next restart (nothing restarts by itself). On Windows the
-          swap happens right after the server stops. Needs the server started as 'java -jar <Janky Paper jar>'.""";
+          swap happens right after the server stops. Needs the server started as 'java -jar <Janky Paper jar>'.
+          channel: stable only installs releases; beta also installs beta builds - the newest jar CI built and tested
+          for this same Minecraft version, often from code that isn't released yet. Local builds are never replaced.""";
 
     private static FocusSettings settings = FocusSettings.DEFAULTS;
     private static Path file;

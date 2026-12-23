@@ -14,13 +14,17 @@ quota). This script works out what the next release holds and publishes it:
 * A changed version is released only once ci-builds has a jar built from exactly its current code (CI uploads it
   only when the build passed). A full release waits until every version is ready. A patch release ships the ready
   ones; the others follow in a later release once their CI passes.
+* A patch release only happens when someone asks for it: a commit since the last release has [release] in its
+  message, or the workflow was run by hand. Every other push only refreshes the beta builds on ci-builds (servers
+  on updates.channel: beta install those). A first release or a raised releaseVersion always releases.
 
 Each release carries release-manifest.json: for every Minecraft version, the main commit and folder its current jar
 was built from, that code's fingerprint, and the release the jar was published in. The next run compares against it,
 and the sync step (janky_lines.py sync) copies the released code to the version's mirror branch.
 
 Environment: GITHUB_REPOSITORY (owner/name), GH_TOKEN (for gh); optional FULL_RELEASE=true (ship every version even
-without a releaseVersion bump), DRY_RUN=true (print the plan, publish nothing).
+without a releaseVersion bump), DRY_RUN=true (print the plan, publish nothing). GITHUB_EVENT_NAME=workflow_dispatch
+(set by GitHub for a run started by hand) releases without a [release] commit.
 Testing: GH_CLI (command used instead of `gh`), RELEASE_REMOTE (remote of main, '' = local branches).
 """
 import json
@@ -47,6 +51,8 @@ FULL_REQUESTED = os.environ.get("FULL_RELEASE", "").lower() == "true"
 DRY_RUN = os.environ.get("DRY_RUN", "").lower() == "true"
 SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
 VERSION = re.compile(r"^\d+(\.\d+){1,2}$")
+RELEASE_MARK = re.compile(r"\[release\]", re.IGNORECASE)
+BY_HAND = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
 
 
 def version_key(version):
@@ -65,6 +71,16 @@ def declared_version():
     if not VERSION.match(version):
         sys.exit(f"releaseVersion '{version}' in gradle.properties must look like 1.0 or 1.0.3")
     return version
+
+
+def release_asked(previous_version, head):
+    """Whether a patch release may go out: the run was started by hand, or a commit since the last release has [release]."""
+    if BY_HAND:
+        return True
+    since = run("git", "log", "--format=%B", f"v{previous_version}..{head}", check=False)
+    if since.returncode != 0:  # the last release's tag isn't in this clone: judge by the pushed commit alone
+        since = run("git", "log", "-1", "--format=%B", head, check=False)
+    return bool(RELEASE_MARK.search(since.stdout or ""))
 
 
 def asset_name(mc, version):
@@ -96,6 +112,12 @@ def main():
     while f"v{version}" in tags:  # a tag made by hand: take the next free number
         version = next_patch(version)
     log(f"Last release: {previous_version or 'none'} - next: {version} ({'every version' if full else 'changed versions'}; {reason})")
+    if not full and not release_asked(previous_version, head):
+        message = (f"No release: no commit since {previous_version} asks for one. The new code is in the beta builds "
+                   f"(`{CI_BUILDS}`); put `[release]` in a commit message, raise `releaseVersion` or run Release by hand to publish it.")
+        log(message)
+        summary(message)
+        return
 
     plan, waiting, skipped = [], [], []
     available = lines_.ci_jars()

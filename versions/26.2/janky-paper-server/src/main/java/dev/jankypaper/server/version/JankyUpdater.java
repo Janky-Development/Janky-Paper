@@ -21,6 +21,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -32,9 +33,13 @@ import org.jspecify.annotations.Nullable;
 /**
  * Update checks in the log, and automatic updates ({@code updates} in {@code janky-paper.yml}).
  *
- * <p>Once the server is up, and then every {@code check-interval-hours}, {@link JankyVersion#checkForUpdates()} asks
- * GitHub whether a newer release changed this Minecraft version's code; the result goes to the console (the periodic
- * checks only log when something changed, so a server that is up to date stays quiet).</p>
+ * <p>As soon as the settings are read during start-up, and then every {@code check-interval-hours},
+ * {@link JankyVersion#checkForUpdates()} asks GitHub whether a newer jar changed this Minecraft version's code. The
+ * start-up banner shows the first result as a tag ({@code [LATEST]}, {@code [OUTDATED]}, {@code [BETA]}, ...); later
+ * checks only log when something changed, so a server that is up to date stays quiet.</p>
+ *
+ * <p>{@code channel: stable} (the default) only installs releases. {@code channel: beta} also installs beta builds: the
+ * newest tested jar CI built for this Minecraft version, often from code no release has yet.</p>
  *
  * <p>With {@code auto-update} on, an outdated server downloads the newest jar <b>for its own Minecraft version</b>
  * (never another one), checks its size and SHA-256 against what GitHub reports, keeps a copy of the running jar in
@@ -53,6 +58,7 @@ public final class JankyUpdater {
     private static volatile boolean checkEnabled = true;
     private static volatile int intervalHours = 6;
     private static volatile boolean autoUpdate = true;
+    private static volatile boolean betaChannel;
 
     private static @Nullable ScheduledExecutorService scheduler;
     /** What the last check logged, so periodic checks only speak up when it changes. */
@@ -60,6 +66,10 @@ public final class JankyUpdater {
     /** {@link JankyVersion.Release#identity()} of the jar already in place (or waiting for this process to exit on Windows). */
     private static volatile @Nullable String installedRelease;
     private static boolean windowsHookArmed;
+    /** The start-up check, started as soon as the settings are read so the start-up banner can show its result. */
+    private static volatile @Nullable CompletableFuture<JankyVersion.Status> earlyCheck;
+    /** The early check's result as the start-up banner showed it (the start-up log then doesn't repeat it). */
+    private static volatile JankyVersion.@Nullable Status shownInBanner;
 
     private JankyUpdater() {
     }
@@ -70,16 +80,33 @@ public final class JankyUpdater {
         checkEnabled = section.getBoolean("check", true);
         intervalHours = Math.max(0, Math.min(24 * 7, section.getInt("check-interval-hours", 6)));
         autoUpdate = section.getBoolean("auto-update", true);
+        final String channel = section.getString("channel", "stable").trim().toLowerCase(Locale.ROOT);
+        betaChannel = channel.equals("beta");
+        if (!betaChannel && !channel.equals("stable")) {
+            JankyLog.warn("updates.channel '" + channel + "' in janky-paper.yml is neither stable nor beta - using stable");
+        }
+        startEarlyCheck();
     }
 
     public static void write(final ConfigurationSection section) {
         section.set("check", checkEnabled);
         section.set("check-interval-hours", intervalHours);
         section.set("auto-update", autoUpdate);
+        section.set("channel", betaChannel ? "beta" : "stable");
     }
 
     public static boolean checkEnabled() {
         return checkEnabled;
+    }
+
+    /** Whether {@code updates.channel} is {@code beta}: beta builds count as updates too. */
+    public static boolean betaChannel() {
+        return betaChannel;
+    }
+
+    /** {@code stable · auto-update on} - the channel row of the start-up banner and {@code /version}. */
+    public static String channelLine() {
+        return (betaChannel ? "beta" : "stable") + " · auto-update " + (autoUpdate ? "on" : "off");
     }
 
     /** Whether this release's jar is already installed for the next restart (by build, not by release number). */
@@ -89,9 +116,52 @@ public final class JankyUpdater {
 
     // ---------------------------------------------------------------- checks
 
+    /**
+     * Starts the start-up check in the background the first time the settings are read (FocusManager.init, during
+     * start-up; Paper's global config is loaded by then). Same conditions as the start-up check MinecraftServer runs.
+     */
+    private static synchronized void startEarlyCheck() {
+        if (earlyCheck != null || !checkEnabled || System.getProperty("paper.disableStartupVersionCheck") != null || !JankyVersion.hasVersionInfo()) {
+            return;
+        }
+        try {
+            if (!io.papermc.paper.configuration.GlobalConfiguration.get().updateChecker.enabled) {
+                return;
+            }
+        } catch (final RuntimeException notLoadedYet) {
+            return; // read before Paper's config: the check simply runs once the server is up
+        }
+        earlyCheck = CompletableFuture.supplyAsync(JankyVersion::checkForUpdates, runnable -> {
+            final Thread thread = new Thread(runnable, "Janky Paper update check");
+            thread.setDaemon(true);
+            thread.setPriority(Thread.MIN_PRIORITY);
+            thread.start();
+        }).exceptionally(ex -> new JankyVersion.Status.Failed());
+    }
+
+    /** The "Version" section of the start-up banner: build, update channel and the update status (when the early check is done). */
+    public static void printBanner() {
+        JankyLog.section("Version");
+        JankyLog.kv("Build", JankyVersion.buildLine());
+        JankyLog.kv("Channel", channelLine());
+        final CompletableFuture<JankyVersion.Status> early = earlyCheck;
+        final JankyVersion.Status status = early == null ? null : early.getNow(null);
+        if (status != null) {
+            final JankyVersion.Indicator tag = JankyVersion.Indicator.of(status);
+            JankyLog.tagRow("Status", tag.tone(), tag.label(), JankyVersion.bannerText(status));
+            shownInBanner = status;
+        } else if (early != null) {
+            JankyLog.tagRow("Status", JankyLog.Tone.NEUTRAL, JankyVersion.Indicator.CHECKING.label(), "asking GitHub - the result follows below");
+        } else {
+            JankyLog.tagRow("Status", JankyLog.Tone.NEUTRAL, JankyVersion.Indicator.UNCHECKED.label(), checkEnabled ? "start-up check skipped" : "update checks are off (updates.check)");
+        }
+    }
+
     /** The start-up check (async, from {@link JankyVersion#logStartupStatus()}); also starts the periodic checks. */
     public static void startupCheck() {
-        check(true);
+        final CompletableFuture<JankyVersion.Status> early = earlyCheck;
+        final JankyVersion.Status status = early != null ? early.join() : JankyVersion.checkForUpdates();
+        report(status, true, status == shownInBanner);
         startPeriodicChecks();
     }
 
@@ -107,17 +177,22 @@ public final class JankyUpdater {
         });
         scheduler.scheduleWithFixedDelay(() -> {
             try {
-                check(false);
+                report(JankyVersion.checkForUpdates(), false, false);
             } catch (final RuntimeException ex) {
                 JankyLog.warn("Update check failed: " + ex);
             }
         }, intervalHours, intervalHours, TimeUnit.HOURS);
     }
 
-    private static synchronized void check(final boolean startup) {
-        final JankyVersion.Status status = JankyVersion.checkForUpdates();
+    /**
+     * Logs a check's result behind its tag ({@code [LATEST]}, {@code [OUTDATED]}, {@code [BETA]}, ...) and installs an
+     * update. Periodic checks ({@code startup} false) only speak up when the result changed; {@code inBanner} skips
+     * the line the start-up banner already showed (an update is still installed).
+     */
+    private static synchronized void report(final JankyVersion.Status status, final boolean startup, final boolean inBanner) {
         final String key = switch (status) {
             case JankyVersion.Status.Outdated outdated -> "outdated:" + outdated.release().identity();
+            case JankyVersion.Status.Beta beta -> "beta:" + (beta.newer() != null ? beta.newer().identity() : "");
             case JankyVersion.Status.Failed ignored -> null; // a hiccup: say nothing new until it works again
             default -> status.getClass().getSimpleName();
         };
@@ -127,30 +202,48 @@ public final class JankyUpdater {
         if (key != null) {
             lastLogged = key;
         }
+        if (status instanceof JankyVersion.Status.Outdated outdated) {
+            outdated(outdated.release(), inBanner);
+            return;
+        }
+        if (inBanner) {
+            return;
+        }
         final String mc = ServerBuildInfo.buildInfo().minecraftVersionName();
-        switch (status) {
-            case JankyVersion.Status.Latest latest -> JankyLog.success("You are running the latest Janky Paper release for Minecraft " + mc + " (" + latest.release() + ")");
-            case JankyVersion.Status.Outdated outdated -> outdated(outdated.release(), mc);
-            case JankyVersion.Status.Ahead ahead -> JankyLog.info("This build is newer than the latest Janky Paper release (" + ahead.release() + ") - a development build, not updated automatically");
-            case JankyVersion.Status.NoRelease ignored -> JankyLog.info("No Janky Paper release for Minecraft " + mc + " yet - see " + JankyVersion.RELEASES_URL);
-            case JankyVersion.Status.Custom ignored -> JankyLog.info("Update check skipped - this commit isn't on the public Janky Paper repository");
-            case JankyVersion.Status.Failed ignored -> JankyLog.warn("Could not check for Janky Paper updates (GitHub unreachable or rate-limited) - trying again " + (intervalHours > 0 ? "in " + intervalHours + "h" : "on the next start"));
-            case JankyVersion.Status.Disabled ignored -> {
-            }
+        final JankyVersion.Indicator tag = JankyVersion.Indicator.of(status);
+        final String own = JankyVersion.buildId();
+        final String message = switch (status) {
+            case JankyVersion.Status.Latest latest -> "You are running the latest Janky Paper release for Minecraft " + mc + " (" + latest.release() + ")";
+            case JankyVersion.Status.Beta beta -> beta.newer() == null
+                ? "This is a beta build" + (own != null ? " (build " + own + ")" : "") + ", newer than the latest Janky Paper release (" + beta.release() + ")"
+                : "This beta build is older than Janky Paper " + beta.newer().describe() + " - set updates.channel: beta to get beta builds automatically, or download it from " + JankyVersion.BETA_URL;
+            case JankyVersion.Status.Ahead ahead -> "This build is newer than the latest Janky Paper release (" + ahead.release() + ") - a local development build, not updated automatically";
+            case JankyVersion.Status.NoRelease ignored -> "No Janky Paper release for Minecraft " + mc + " yet - see " + JankyVersion.RELEASES_URL;
+            case JankyVersion.Status.Custom ignored -> "Update check skipped - this commit isn't on the public Janky Paper repository";
+            case JankyVersion.Status.Failed ignored -> "Could not check for Janky Paper updates (GitHub unreachable or rate-limited) - trying again " + (intervalHours > 0 ? "in " + intervalHours + "h" : "on the next start");
+            case JankyVersion.Status.Disabled ignored -> null;
+            case JankyVersion.Status.Outdated ignored -> null; // handled above
+        };
+        if (message != null) {
+            JankyLog.tagged(tag.tone(), tag.label(), message);
         }
     }
 
-    private static void outdated(final JankyVersion.Release release, final String mc) {
+    private static void outdated(final JankyVersion.Release release, final boolean inBanner) {
+        final JankyVersion.Indicator tag = installed(release) ? JankyVersion.Indicator.UPDATE_READY : JankyVersion.Indicator.OUTDATED;
         if (installed(release)) {
-            JankyLog.success("Janky Paper " + release.describe() + " is installed - restart the server to run it");
+            if (!inBanner) {
+                JankyLog.tagged(tag.tone(), tag.label(), "Janky Paper " + release.describe() + " is installed - restart the server to run it");
+            }
             return;
         }
         final ServerBuildInfo info = ServerBuildInfo.buildInfo();
         final String ownId = JankyVersion.buildId();
-        JankyLog.warn("Janky Paper " + release.describe() + " is out for Minecraft " + mc + " (this server runs "
+        final String mc = info.minecraftVersionName();
+        JankyLog.tagged(tag.tone(), tag.label(), "Janky Paper " + release.describe() + " is out for Minecraft " + mc + " (this server runs "
             + info.asString(ServerBuildInfo.StringRepresentation.VERSION_SIMPLE) + (ownId != null ? ", build " + ownId : "") + ")");
         if (JankyVersion.localBuild() && System.getProperty("jankypaper.updater.testCommit") == null) {
-            JankyLog.info("This jar was built locally, so it is not replaced automatically. Download the release from " + release.pageUrl());
+            JankyLog.info("This jar was built locally, so it is not replaced automatically. Download it from " + release.pageUrl());
             return;
         }
         if (!autoUpdate) {
@@ -247,7 +340,7 @@ public final class JankyUpdater {
             throw new IOException("the downloaded jar does not match the release (size or SHA-256) - not installed");
         }
         moveOver(part, target);
-        JankyLog.info("Downloaded and verified " + release.asset() + (release.sha256() != null ? " (SHA-256 matches the release)" : ""));
+        JankyLog.info("Downloaded and verified " + release.asset() + (release.sha256() != null ? " (SHA-256 matches the " + (release.beta() ? "beta build" : "release") + ")" : ""));
         return target;
     }
 

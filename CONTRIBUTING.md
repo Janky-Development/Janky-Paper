@@ -88,8 +88,9 @@ the hunks that fail, then fixup and rebuild the patches. The README section
 
 ## Releases
 
-Releases are published automatically after CI passes (README section [Releases](README.md#releases)).
-Contributors don't need to do anything for them.
+Every push to `main` that passes CI refreshes the beta builds. The maintainers turn them into a release by putting
+`[release]` in a commit message (README section [Releases](README.md#releases)). Contributors don't need to do
+anything for them.
 
 ## License of contributions
 
