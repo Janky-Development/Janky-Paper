@@ -1,0 +1,15 @@
+--- a/net/minecraft/commands/arguments/SerializableArgument.java
++++ b/net/minecraft/commands/arguments/SerializableArgument.java
+@@ -36,6 +_,12 @@
+     static <T> SerializableArgument.BrigadierWrapper<T> castOrThrow(final ArgumentType<T> original) {
+         if (original instanceof SerializableArgument.BrigadierWrapper<T> wrapper) {
+             return wrapper;
++        // Janky Paper start - map plain brigadier types instead of failing the whole commands packet
++        // Plugins that add nodes in AsyncPlayerSendCommandsEvent (LuckPerms through commodore, ...) use IntegerArgumentType.integer() and friends.
++        } else if (io.papermc.paper.command.brigadier.argument.SerializableArgumentMapper.canMapToSerializable(original)
++            && io.papermc.paper.command.brigadier.argument.SerializableArgumentMapper.serializableOrThrow(original) instanceof SerializableArgument.BrigadierWrapper<T> mapped) {
++            return mapped;
++        // Janky Paper end - map plain brigadier types instead of failing the whole commands packet
+         } else {
+             throw new UnsupportedOperationException("Invalid argument type: " + original);
+         }
