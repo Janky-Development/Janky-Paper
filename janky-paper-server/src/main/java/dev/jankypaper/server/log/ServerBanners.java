@@ -96,6 +96,8 @@ public final class ServerBanners {
             JankyLog.state(JankyLog.State.WARN, "Failed to enable", disabled + " plugin(s) - check the log above");
         }
 
+        dev.jankypaper.server.version.JankyUpdater.printBanner(); // build id, update channel, [LATEST] / [OUTDATED] / [BETA] ...
+
         JankyLog.rule();
         // Keep the exact ")! For help, type \"help\"" phrase: hosting panels detect a finished start-up by it.
         JankyLog.success("  Done (" + JankyLog.formatSeconds(startupMs) + ")! For help, type \"help\"");
