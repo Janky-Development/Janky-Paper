@@ -8,3 +8,41 @@
          // Paper start - Send empty commands if tab completion is disabled
          if (!io.papermc.paper.configuration.GlobalConfiguration.get().commands.tabCompletion) {
              player.connection.send(new net.minecraft.network.protocol.game.ClientboundCommandsPacket(new com.mojang.brigadier.tree.RootCommandNode<>(), SuggestionBox.COMMAND_NODE_INSPECTOR));
+@@ -472,8 +_,10 @@
+         }
+         // Paper end - Send empty commands if tab completion is disabled
+         // Paper start - Perf: Async command map building
++        final java.util.List<com.mojang.brigadier.tree.CommandNode<net.minecraft.commands.suggestions.SuggestionContext>> rootChildren = new java.util.ArrayList<>(this.suggestionBox.dispatcher.getRoot().getChildren()); // Janky Paper - copy the root's children here, where commands are registered (Paper did this before 26.4)
+         COMMAND_SENDING_POOL.execute(() -> {
+-            final com.mojang.brigadier.tree.RootCommandNode<net.minecraft.commands.suggestions.SuggestionContext> usableCommandRoot = this.suggestionBox.buildUsableCommandRoot(player);
++            final com.mojang.brigadier.tree.RootCommandNode<net.minecraft.commands.suggestions.SuggestionContext> usableCommandRoot = this.buildUsableCommandRoot(player, rootChildren); // Janky Paper - build it on the main thread if a command changed meanwhile
++            if (usableCommandRoot == null) return; // Janky Paper - build it on the main thread if a command changed meanwhile
+ 
+             final java.util.Collection<String> bukkit = new java.util.LinkedHashSet<>();
+             for (final com.mojang.brigadier.tree.CommandNode<net.minecraft.commands.suggestions.SuggestionContext> node : usableCommandRoot.getChildren()) {
+@@ -499,6 +_,25 @@
+         });
+         // Paper end - Perf: Async command map building
+     }
++
++    // Janky Paper start - build it on the main thread if a command changed meanwhile
++    // The root's children are a copy, but a plugin can still add a sub-command to an existing command while the tree is built.
++    private com.mojang.brigadier.tree.@Nullable RootCommandNode<net.minecraft.commands.suggestions.SuggestionContext> buildUsableCommandRoot(final ServerPlayer player, final java.util.List<com.mojang.brigadier.tree.CommandNode<net.minecraft.commands.suggestions.SuggestionContext>> rootChildren) {
++        try {
++            return this.suggestionBox.buildUsableCommandRoot(player, rootChildren);
++        } catch (final java.util.ConcurrentModificationException changed) {
++            try {
++                return net.minecraft.server.MinecraftServer.getServer().submit(() -> player.hasDisconnected() ? null : this.suggestionBox.buildUsableCommandRoot(player)).get(10, java.util.concurrent.TimeUnit.SECONDS);
++            } catch (final InterruptedException stopping) {
++                Thread.currentThread().interrupt(); // the server is stopping
++                return null;
++            } catch (final java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException failed) {
++                LOGGER.warn("Could not build the command tree for {}", player.getScoreboardName(), failed);
++                return null;
++            }
++        }
++    }
++    // Janky Paper end - build it on the main thread if a command changed meanwhile
+ 
+     public static LiteralArgumentBuilder<CommandSourceStack> literal(final String literal) {
+         return LiteralArgumentBuilder.literal(literal);
