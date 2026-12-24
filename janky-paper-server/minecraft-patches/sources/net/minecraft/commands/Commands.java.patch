@@ -8,3 +8,53 @@
          // Paper start - Send empty commands if tab completion is disabled
          if (org.spigotmc.SpigotConfig.tabComplete < 0) {
              player.connection.send(new ClientboundCommandsPacket(new RootCommandNode<>(), COMMAND_NODE_INSPECTOR));
+@@ -503,10 +_,10 @@
+ 
+     private void sendAsync(ServerPlayer player, java.util.Collection<CommandNode<CommandSourceStack>> dispatcherRootChildren) {
+         // Paper end - Perf: Async command map building
+-        Map<CommandNode<CommandSourceStack>, CommandNode<CommandSourceStack>> map = new HashMap<>();
+-        RootCommandNode<CommandSourceStack> rootCommandNode = new RootCommandNode<>();
+-        map.put(this.dispatcher.getRoot(), rootCommandNode);
+-        fillUsableCommands(dispatcherRootChildren, rootCommandNode, player.createCommandSourceStack(), map); // Paper - Perf: Async command map building; pass copy of children
++        // Janky Paper start - build it on the main thread if a command changed meanwhile
++        final RootCommandNode<CommandSourceStack> rootCommandNode = this.buildUsableCommandRoot(player, dispatcherRootChildren);
++        if (rootCommandNode == null) return;
++        // Janky Paper end - build it on the main thread if a command changed meanwhile
+ 
+         java.util.Collection<String> bukkit = new java.util.LinkedHashSet<>();
+         for (CommandNode node : rootCommandNode.getChildren()) {
+@@ -518,6 +_,34 @@
+             runSync(player, bukkit, rootCommandNode);
+         });
+     }
++
++    // Janky Paper start - build it on the main thread if a command changed meanwhile
++    // The root is copied first, but a plugin can still add a sub-command to an existing command while the tree is built.
++    private RootCommandNode<CommandSourceStack> buildUsableCommandRoot(final ServerPlayer player, final java.util.Collection<CommandNode<CommandSourceStack>> rootChildren) { // null if it could not be built
++        try {
++            return this.buildUsableCommandRootNow(player, rootChildren);
++        } catch (final java.util.ConcurrentModificationException changed) {
++            try {
++                return net.minecraft.server.MinecraftServer.getServer().submit(() -> player.hasDisconnected() ? null : this.buildUsableCommandRootNow(player, new java.util.ArrayList<>(this.dispatcher.getRoot().getChildren()))).get(10, java.util.concurrent.TimeUnit.SECONDS);
++            } catch (final InterruptedException stopping) {
++                Thread.currentThread().interrupt(); // the server is stopping
++                return null;
++            } catch (final java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException failed) {
++                LOGGER.warn("Could not build the command tree for {}", player.getScoreboardName(), failed);
++                return null;
++            }
++        }
++    }
++
++    private RootCommandNode<CommandSourceStack> buildUsableCommandRootNow(final ServerPlayer player, final java.util.Collection<CommandNode<CommandSourceStack>> rootChildren) {
++        // Keyed by identity: CommandNode#hashCode walks the node's whole subtree, which the main thread may be changing meanwhile
++        final Map<CommandNode<CommandSourceStack>, CommandNode<CommandSourceStack>> playerCommands = new java.util.IdentityHashMap<>();
++        final RootCommandNode<CommandSourceStack> root = new RootCommandNode<>();
++        playerCommands.put(this.dispatcher.getRoot(), root);
++        fillUsableCommands(rootChildren, root, player.createCommandSourceStack(), playerCommands);
++        return root;
++    }
++    // Janky Paper end - build it on the main thread if a command changed meanwhile
+ 
+     private void runSync(ServerPlayer player, java.util.Collection<String> bukkit, RootCommandNode<CommandSourceStack> rootCommandNode) {
+         // Paper end - Perf: Async command map building
