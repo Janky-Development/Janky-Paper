@@ -1,0 +1,43 @@
+--- a/net/minecraft/commands/SuggestionBox.java
++++ b/net/minecraft/commands/SuggestionBox.java
+@@ -128,10 +_,17 @@
+     }
+ 
+     public RootCommandNode<SuggestionContext> buildUsableCommandRoot(final ServerPlayer player) { // Paper - Perf: Async command map building
+-        Map<CommandNode<SuggestionContext>, CommandNode<SuggestionContext>> playerCommands = new HashMap<>();
++        // Janky Paper start - build from a copy of the root's children, made on the thread that registers commands
++        return this.buildUsableCommandRoot(player, new java.util.ArrayList<>(this.dispatcher.getRoot().getChildren()));
++    }
++
++    public RootCommandNode<SuggestionContext> buildUsableCommandRoot(final ServerPlayer player, final java.util.Collection<CommandNode<SuggestionContext>> rootChildren) {
++        // Keyed by identity: CommandNode#hashCode walks the node's whole subtree, which the main thread may be changing meanwhile
++        Map<CommandNode<SuggestionContext>, CommandNode<SuggestionContext>> playerCommands = new java.util.IdentityHashMap<>();
+         RootCommandNode<SuggestionContext> root = new RootCommandNode<>();
+         playerCommands.put(this.dispatcher.getRoot(), root);
+-        fillUsableCommands(this.dispatcher.getRoot(), root, new ServerPlayerSuggestionContext(player), playerCommands);
++        fillUsableCommands(rootChildren, root, new ServerPlayerSuggestionContext(player), playerCommands);
++        // Janky Paper end - build from a copy of the root's children, made on the thread that registers commands
+     // Paper start - Perf: Async command map building
+         return root;
+     }
+@@ -141,9 +_,9 @@
+     }
+ 
+     private static <S> void fillUsableCommands(
+-        final CommandNode<S> source, final CommandNode<S> target, final S commandFilter, final Map<CommandNode<S>, CommandNode<S>> converted
++        final java.util.Collection<CommandNode<S>> children, final CommandNode<S> target, final S commandFilter, final Map<CommandNode<S>, CommandNode<S>> converted // Janky Paper - take the children, so the root's can be a copy
+     ) {
+-        for (CommandNode<S> child : source.getChildren()) {
++        for (CommandNode<S> child : children) { // Janky Paper - take the children, so the root's can be a copy
+             // Paper start - Brigadier API
+             if (child.clientNode != null) {
+                 child = child.clientNode;
+@@ -203,7 +_,7 @@
+                 converted.put(child, node);
+                 target.addChild(node);
+                 if (!child.getChildren().isEmpty()) {
+-                    fillUsableCommands(child, node, commandFilter, converted);
++                    fillUsableCommands(child.getChildren(), node, commandFilter, converted); // Janky Paper - take the children, so the root's can be a copy
+                 }
+             }
+         }
